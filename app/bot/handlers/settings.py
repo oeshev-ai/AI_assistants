@@ -23,6 +23,7 @@ from app.bot.constants import (
     CallbackQuery,
     FSMContext,
     Message,
+    TopicHistoryStorage,
     is_speechkit_tts_model,
     resolve_speechkit_role,
     speechkit_roles_for,
@@ -70,11 +71,15 @@ async def on_menu_settings(
     message: Message,
     assistant: AssistAIClient,
     assistant_storage: AssistantStorage,
+    topic_storage: TopicHistoryStorage,
     state: FSMContext,
 ) -> None:
     """``/settings`` — хаб: настройка, создание, каталог."""
     await R._drop_flow(state)
     await R._open_settings(message, assistant, assistant_storage, state)
+    # Sweep перед хендлером мог снести сообщение с клавиатурой (welcome).
+    menu = await R._menu_for(message.chat.id, assistant_storage, topic_storage)
+    await R._apply_reply_menu(message, menu, state)
 
 
 async def on_set_text_menu(
@@ -83,7 +88,7 @@ async def on_set_text_menu(
     assistant_storage: AssistantStorage,
     state: FSMContext,
 ) -> None:
-    """Открывает выбор текстовой модели отдельным сообщением."""
+    """Заменяет настройки выбором текстовой модели."""
     await R._open_model_menu(query, assistant, assistant_storage, state, kind="text")
 
 
@@ -93,7 +98,7 @@ async def on_video_menu(
     assistant_storage: AssistantStorage,
     state: FSMContext,
 ) -> None:
-    """Открывает настройки ролика активной персоны отдельным сообщением."""
+    """Заменяет настройки параметрами ролика."""
     await R._open_model_menu(query, assistant, assistant_storage, state, kind="video")
 
 
@@ -136,7 +141,7 @@ async def on_set_image_menu(
     assistant_storage: AssistantStorage,
     state: FSMContext,
 ) -> None:
-    """Открывает выбор модели картинок отдельным сообщением."""
+    """Заменяет настройки выбором модели картинок."""
     await R._open_model_menu(query, assistant, assistant_storage, state, kind="image")
 
 
@@ -175,6 +180,7 @@ async def on_settings_open(
         await query.answer(exc.message, show_alert=True)
         return
     await query.answer()
+    await R._drop_flow(state)
     await R._dismiss_open_picker(message, state)
     text, markup = screens._settings_hub_view(profile)
     await R._edit_inline(message, text, markup)
@@ -201,14 +207,20 @@ async def on_settings_persona(
         await query.answer(exc.message, show_alert=True)
         return
     await query.answer()
+    await R._drop_flow(state)
     await R._dismiss_open_picker(message, state)
     text, markup = screens._settings_persona_view(profile, assistant)
     await R._edit_inline(message, text, markup)
     await state.update_data({_SCREEN_SETTINGS: message.message_id})
 
 
-async def on_settings_close(query: CallbackQuery, state: FSMContext) -> None:
-    """Убирает настройки и открытый список моделей."""
+async def on_settings_close(
+    query: CallbackQuery,
+    state: FSMContext,
+    assistant_storage: AssistantStorage,
+    topic_storage: TopicHistoryStorage,
+) -> None:
+    """Убирает настройки и открытый список моделей, возвращает нижнее меню."""
     message = R._query_message(query)
     if message is None:
         await query.answer()
@@ -216,6 +228,8 @@ async def on_settings_close(query: CallbackQuery, state: FSMContext) -> None:
     await query.answer()
     await R._dismiss_open_picker(message, state)
     await R._close_screen(message, state, _SCREEN_SETTINGS)
+    menu = await R._menu_for(message.chat.id, assistant_storage, topic_storage)
+    await R._apply_reply_menu(message, menu, state)
 
 
 async def on_set_persona_size(
@@ -260,7 +274,7 @@ async def on_history_menu(
     assistant_storage: AssistantStorage,
     state: FSMContext,
 ) -> None:
-    """Открывает длину истории персоны с кнопки, не активной."""
+    """Заменяет настройки выбором длины истории."""
     message = R._query_message(query)
     if message is None:
         await query.answer()
@@ -270,11 +284,13 @@ async def on_history_menu(
     profile = await R._profile_for_ui(query, message, assistant_storage, assistant_id)
     if profile is None:
         return
-    await state.update_data({_SCREEN_SETTINGS: message.message_id})
     text, markup = screens._model_picker_parts(profile, assistant, "chat")
     await query.answer()
-    sent = await message.answer(text, reply_markup=markup)
-    await state.update_data({_SCREEN_PICKER: sent.message_id})
+    await R._edit_inline(message, text, markup)
+    data = await state.get_data()
+    data[_SCREEN_SETTINGS] = message.message_id
+    data.pop(_SCREEN_PICKER, None)
+    await state.set_data(data)
 
 
 async def on_set_history(
@@ -418,7 +434,7 @@ async def on_voice_menu(
     assistant_storage: AssistantStorage,
     state: FSMContext,
 ) -> None:
-    """Открывает выбор TTS-модели и голоса отдельным сообщением."""
+    """Заменяет настройки выбором TTS-модели и голоса."""
     await R._open_model_menu(query, assistant, assistant_storage, state, kind="tts")
 
 

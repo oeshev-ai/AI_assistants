@@ -76,6 +76,7 @@ async def test_health_server_failure_closes_started_clients(
         metrics_port=9,
         health_port=9,
         upload_public_base_url="",
+        memory_enabled=False,
     )
     monkeypatch.setattr(main, "get_settings", lambda: settings)
     monkeypatch.setattr(main, "Redis", _Redis)

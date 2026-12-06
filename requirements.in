@@ -2,6 +2,10 @@
 -r requirements-prod.in
 pytest>=8.0
 pytest-asyncio>=0.24
+# pytest тянет colorama только на Windows (sys_platform == "win32").
+# Прямой пин держит пакет в lock и на Linux, иначе pip-compile в CI
+# выкидывает строку и diff с Windows-lock падает.
+colorama>=0.4
 fakeredis>=2.26
 lupa>=2.0
 respx>=0.22

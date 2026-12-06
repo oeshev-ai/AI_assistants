@@ -423,6 +423,15 @@ def _pager_row(page: int, total: int, prefix: str) -> list[InlineKeyboardButton]
     return row or None
 
 
+def _cancel_keyboard(callback_data: str) -> InlineKeyboardMarkup:
+    """Одна кнопка «Отмена» под шагом ввода."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="Отмена", callback_data=callback_data)]
+        ]
+    )
+
+
 def _confirm_row(
     yes_text: str, yes_data: str, cancel_data: str
 ) -> InlineKeyboardMarkup:

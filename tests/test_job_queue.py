@@ -54,6 +54,21 @@ async def test_generate_image_enqueue_none_fail_closed() -> None:
     job_queue._pool = None
 
 
+def test_enqueue_failed_names_memory_queue() -> None:
+    from app.llm.errors import AssistAIError
+
+    audio = job_queue._arq_enqueue_failed("transcribe_audio_task")
+    image = job_queue._arq_enqueue_failed("edit_image_task")
+    ingest = job_queue._arq_enqueue_failed("ingest_file_task")
+    facts = job_queue._arq_enqueue_failed("extract_file_facts_task")
+    assert isinstance(audio, AssistAIError)
+    assert "аудио" in str(audio)
+    assert "изображений" in str(image)
+    assert "памяти" in str(ingest)
+    assert "памяти" in str(facts)
+    assert "изображений" not in str(ingest)
+
+
 @pytest.mark.asyncio
 async def test_transcribe_inline_when_disabled() -> None:
     await job_queue.close_job_queue()

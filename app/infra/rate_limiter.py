@@ -190,6 +190,9 @@ class RateLimiter:
         self._lock = asyncio.Lock()
         self._text_hits: dict[int, deque[float]] = defaultdict(deque)
         self._media_hits: dict[int, deque[float]] = defaultdict(deque)
+        self._memory_extract_hits: dict[int, deque[float]] = defaultdict(deque)
+        self._memory_ingest_hits: dict[int, deque[float]] = defaultdict(deque)
+        self._memory_file_facts_hits: dict[int, deque[float]] = defaultdict(deque)
         self._upload_hits: dict[str, dict[str, deque[float]]] = defaultdict(
             lambda: defaultdict(deque)
         )
@@ -266,6 +269,39 @@ class RateLimiter:
         if not allowed:
             self._note_denied(operation, limits.tier)
         return allowed
+
+    async def check_memory_extract_limit(self, user_id: int) -> bool:
+        """Скользящий час на автоизвлечение фактов. True — слот занят."""
+        from app.infra.settings import get_settings
+
+        return await self._allow(
+            user_id,
+            operation="memory_extract",
+            limit=get_settings().memory_extract_hourly_limit,
+            window=3600.0,
+        )
+
+    async def check_memory_file_facts_limit(self, user_id: int) -> bool:
+        """Скользящий час на кнопку «Выделить факты». True — слот занят."""
+        from app.infra.settings import get_settings
+
+        return await self._allow(
+            user_id,
+            operation="memory_file_facts",
+            limit=get_settings().memory_file_facts_hourly_limit,
+            window=3600.0,
+        )
+
+    async def check_memory_ingest_limit(self, user_id: int) -> bool:
+        """Скользящий час на сохранение файлов в память. True — слот занят."""
+        from app.infra.settings import get_settings
+
+        return await self._allow(
+            user_id,
+            operation="memory_ingest",
+            limit=get_settings().memory_ingest_hourly_limit,
+            window=3600.0,
+        )
 
     async def check_media_limit(self, user_id: int) -> bool:
         """Return True and consume a slot if under the STT/TTS/video limit."""
@@ -591,6 +627,12 @@ class RateLimiter:
             return self._text_hits[user_id]
         if operation == "media":
             return self._media_hits[user_id]
+        if operation == "memory_extract":
+            return self._memory_extract_hits[user_id]
+        if operation == "memory_ingest":
+            return self._memory_ingest_hits[user_id]
+        if operation == "memory_file_facts":
+            return self._memory_file_facts_hits[user_id]
         raise ValueError(f"unknown rate limit operation {operation}")
 
     def _drop_hits(self, user_id: int, operation: str) -> None:
@@ -598,6 +640,12 @@ class RateLimiter:
             store = self._text_hits
         elif operation == "media":
             store = self._media_hits
+        elif operation == "memory_extract":
+            store = self._memory_extract_hits
+        elif operation == "memory_ingest":
+            store = self._memory_ingest_hits
+        elif operation == "memory_file_facts":
+            store = self._memory_file_facts_hits
         else:
             raise ValueError(f"unknown rate limit operation {operation}")
         store.pop(user_id, None)
@@ -612,6 +660,18 @@ class RateLimiter:
             self._prune(hits, now, MEDIA_WINDOW_SECONDS)
             if not hits:
                 self._media_hits.pop(user_id, None)
+        for user_id, hits in list(self._memory_extract_hits.items()):
+            self._prune(hits, now, 3600.0)
+            if not hits:
+                self._memory_extract_hits.pop(user_id, None)
+        for user_id, hits in list(self._memory_ingest_hits.items()):
+            self._prune(hits, now, 3600.0)
+            if not hits:
+                self._memory_ingest_hits.pop(user_id, None)
+        for user_id, hits in list(self._memory_file_facts_hits.items()):
+            self._prune(hits, now, 3600.0)
+            if not hits:
+                self._memory_file_facts_hits.pop(user_id, None)
         windows = {
             "upload_read": UPLOAD_READ_WINDOW_SECONDS,
             "upload_write": UPLOAD_WRITE_WINDOW_SECONDS,

@@ -435,11 +435,12 @@ def _arq_enqueue_failed(task: str) -> Exception:
 
     note_arq_enqueue_failed(task)
     logger.error("arq_enqueue_failed_closed", task=task)
-    kind = (
-        "аудио"
-        if "speech" in task or "transcribe" in task or "stt" in task
-        else "изображений"
-    )
+    if "speech" in task or "transcribe" in task or "stt" in task:
+        kind = "аудио"
+    elif "ingest_file" in task or "file_facts" in task:
+        kind = "памяти"
+    else:
+        kind = "изображений"
     return AssistAIError(
         f"Очередь обработки {kind} недоступна. Попробуйте позже.",
         error_code="SERVICE_UNAVAILABLE",
@@ -666,3 +667,60 @@ async def transcribe_audio(
             language=language,
         )
     )
+
+
+async def enqueue_memory_ingest(
+    *,
+    file_id: str,
+    user_id: int,
+    s3_key: str,
+    kind: str,
+    filename: str,
+) -> str | None:
+    """Ставит разбор файла. ``None`` — очередь выключена, вызывающий делает ingest сам.
+
+    В аргументах задачи только ссылка на объект, без байтов.
+    """
+    if not is_queue_enabled() or _pool is None:
+        return None
+    try:
+        job = await _pool.enqueue_job(
+            "ingest_file_task",
+            file_id,
+            user_id,
+            s3_key,
+            kind,
+            filename,
+        )
+    except Exception as exc:
+        logger.warning("arq_ingest_enqueue_failed", error=type(exc).__name__)
+        raise _arq_enqueue_failed("ingest_file_task") from exc
+    if job is None:
+        raise _arq_enqueue_failed("ingest_file_task")
+    logger.info(
+        "arq_job_enqueued", task="ingest_file_task", job_id=job.job_id, file_id=file_id
+    )
+    return str(job.job_id)
+
+
+async def enqueue_memory_file_facts(*, file_id: str, user_id: int) -> str | None:
+    """Ставит выделение фактов. ``None`` — очереди нет, вызывающий делает работу сам.
+
+    В аргументах только id. Текст файла в Redis не кладётся.
+    """
+    if not is_queue_enabled() or _pool is None:
+        return None
+    try:
+        job = await _pool.enqueue_job("extract_file_facts_task", file_id, user_id)
+    except Exception as exc:
+        logger.warning("arq_file_facts_enqueue_failed", error=type(exc).__name__)
+        raise _arq_enqueue_failed("extract_file_facts_task") from exc
+    if job is None:
+        raise _arq_enqueue_failed("extract_file_facts_task")
+    logger.info(
+        "arq_job_enqueued",
+        task="extract_file_facts_task",
+        job_id=job.job_id,
+        file_id=file_id,
+    )
+    return str(job.job_id)

@@ -29,6 +29,8 @@ jobs:
           pip install -r requirements.txt
 
       # pip-tools 7.7.0 не имеет --check: тот же pip-compile и diff с файлом в git.
+      # Сверяем только строки пакетов и хешей: комментарии "# via" на Windows
+      # (pytest→colorama) и Linux расходятся, хотя пины одни и те же.
       - name: pip-compile --check
         run: |
           python -m venv /tmp/lock-check
@@ -38,8 +40,11 @@ jobs:
           cp requirements.txt /tmp/requirements.txt
           /tmp/lock-check/bin/pip-compile --quiet --no-strip-extras --generate-hashes --output-file=requirements-prod.txt requirements-prod.in
           /tmp/lock-check/bin/pip-compile --quiet --constraint=requirements-prod.txt --no-strip-extras --generate-hashes --output-file=requirements.txt requirements.in
-          diff -u /tmp/requirements-prod.txt requirements-prod.txt
-          diff -u /tmp/requirements.txt requirements.txt
+          normalize_lock() {
+            grep -E '^[A-Za-z0-9_.-]+==|^[[:space:]]+--hash=' "$1" | sed 's/[[:space:]]*$//'
+          }
+          diff -u <(normalize_lock /tmp/requirements-prod.txt) <(normalize_lock requirements-prod.txt)
+          diff -u <(normalize_lock /tmp/requirements.txt) <(normalize_lock requirements.txt)
 
       - name: Ruff
         run: |
@@ -58,7 +63,7 @@ jobs:
           python -m venv /tmp/prod-venv
           /tmp/prod-venv/bin/python -m pip install --upgrade pip
           /tmp/prod-venv/bin/pip install -r requirements-prod.txt
-          /tmp/prod-venv/bin/python -c "import aiogram, httpx, redis, arq, boto3, sentry_sdk"
+          /tmp/prod-venv/bin/python -c "import aiogram, httpx, redis, arq, boto3, sentry_sdk, asyncpg"
 
       - name: Docker image build smoke
         run: docker build -t ai-assistans:ci .
@@ -74,3 +79,21 @@ jobs:
             -e REDIS_HOST=redis \
             ai-assistans:ci \
             python -c "import os; url=os.environ['REDIS_URL']; assert url=='redis://redis:6379/0', url"
+          docker run --rm \
+            -e POSTGRES_HOST=postgres \
+            -e POSTGRES_PASSWORD='p@ss word' \
+            ai-assistans:ci \
+            python -c "import os; url=os.environ['MEMORY_DB_URL']; assert url=='postgresql://postgres:p%40ss%20word@postgres:5432/memory', url"
+          docker run --rm \
+            -e POSTGRES_HOST=postgres \
+            ai-assistans:ci \
+            python -c "import os; url=os.environ['MEMORY_DB_URL']; assert url=='postgresql://postgres@postgres:5432/memory', url"
+          if docker run --rm \
+            -e ENVIRONMENT=production \
+            -e MEMORY_ENABLED=1 \
+            -e POSTGRES_HOST=postgres \
+            ai-assistans:ci \
+            python -c "raise SystemExit('memory db should be rejected')"; then
+            echo "empty postgres password was accepted" >&2
+            exit 1
+          fi

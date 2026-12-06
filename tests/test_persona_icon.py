@@ -31,6 +31,9 @@ class _State:
         self.data.update(kwargs)
         return dict(self.data)
 
+    async def set_data(self, data: dict[str, Any]) -> None:
+        self.data = dict(data)
+
 
 def _profile(profile_id: str, name: str) -> Any:
     return default_assistant_profile().model_copy(
@@ -56,6 +59,7 @@ async def test_icon_click_uses_persona_from_picker_open(
         chat=SimpleNamespace(id=chat_id),
         message_id=10,
         answer=AsyncMock(return_value=SimpleNamespace(message_id=11)),
+        edit_text=AsyncMock(),
     )
     query = SimpleNamespace(data="asst_icon_menu", message=message, answer=AsyncMock())
     monkeypatch.setattr(runtime, "_query_message", lambda item: item.message)

@@ -20,6 +20,9 @@ from dotenv import load_dotenv
 
 logger = structlog.get_logger("settings")
 
+# Потолок Bot API getFile. Крупнее файл бот не скачивает.
+_TELEGRAM_GET_FILE_MAX_MB = 20
+
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -115,6 +118,14 @@ def _int_at_least(name: str, default: int, minimum: int) -> int:
     value = _positive_int(name, default)
     if value < minimum:
         raise ValueError(f"{name}={value} должен быть не меньше {minimum}")
+    return value
+
+
+def _int_between(name: str, default: int, low: int, high: int) -> int:
+    """Целое в отрезке ``[low, high]``. Пусто — дефолт."""
+    value = _positive_int(name, default)
+    if value < low or value > high:
+        raise ValueError(f"{name}={value} должен быть от {low} до {high}")
     return value
 
 
@@ -300,6 +311,10 @@ class Settings:
     @property
     def exchangerate_api_key(self) -> str:
         return getenv("EXCHANGERATE_API_KEY", "") or ""
+
+    @property
+    def tavily_api_key(self) -> str:
+        return getenv("TAVILY_API_KEY", "") or ""
 
     @property
     def proxyapi_api_key(self) -> str:
@@ -661,6 +676,215 @@ class Settings:
     @property
     def llm_user_daily_budget_usd(self) -> float:
         return _optional_float("LLM_USER_DAILY_BUDGET_USD", 0.0)
+
+    @property
+    def memory_enabled(self) -> bool:
+        return _strict_flag("MEMORY_ENABLED", False)
+
+    @property
+    def memory_db_url(self) -> str:
+        """Пустой URL вне production допустим. Включённая память в production — нет.
+
+        Пустой пароль в том же режиме тоже роняет старт: без секрета Postgres
+        в Compose нельзя отличить от забытого ``POSTGRES_PASSWORD``.
+        """
+        url = _stripped("MEMORY_DB_URL")
+        if self.memory_enabled and self.is_production:
+            from app.infra.db_url import memory_db_url_has_password
+
+            if not url or not memory_db_url_has_password(url):
+                logger.error("memory_db_required_in_production")
+                raise SystemExit(1)
+        return url
+
+    @property
+    def memory_embedding_model(self) -> str:
+        return _model("MEMORY_EMBEDDING_MODEL", "baai/bge-m3")
+
+    @property
+    def memory_embedding_dim(self) -> int:
+        return _int_between("MEMORY_EMBEDDING_DIM", 1024, 1, 4096)
+
+    @property
+    def memory_embedding_upstream_only(self) -> tuple[str, ...]:
+        """Пусто — без пина. Иначе список провайдеров, как у ``POLZA_UPSTREAM_ONLY``."""
+        raw = _stripped("MEMORY_EMBEDDING_UPSTREAM_ONLY")
+        if not raw:
+            return ()
+        return tuple(part.strip() for part in raw.split(",") if part.strip())
+
+    @property
+    def memory_extractor_model(self) -> str:
+        return _model("MEMORY_EXTRACTOR_MODEL", "deepseek/deepseek-v4.1-flash-1017")
+
+    @property
+    def memory_auto_extract(self) -> bool:
+        return _strict_flag("MEMORY_AUTO_EXTRACT", True)
+
+    @property
+    def memory_extract_confidence(self) -> float:
+        return _bounded_float("MEMORY_EXTRACT_CONFIDENCE", 0.7)
+
+    @property
+    def memory_dedup_cosine(self) -> float:
+        return _bounded_float("MEMORY_DEDUP_COSINE", 0.97)
+
+    @property
+    def memory_extract_hourly_limit(self) -> int:
+        return _int_at_least("MEMORY_EXTRACT_HOURLY_LIMIT", 30, 1)
+
+    @property
+    def memory_facts_limit(self) -> int:
+        return _int_at_least("MEMORY_FACTS_LIMIT", 200, 10)
+
+    @property
+    def memory_top_k(self) -> int:
+        return _int_between("MEMORY_TOP_K", 8, 1, 50)
+
+    @property
+    def memory_prompt_tokens(self) -> int:
+        return _int_at_least("MEMORY_PROMPT_TOKENS", 600, 100)
+
+    @property
+    def memory_file_max_mb(self) -> int:
+        # getFile у Telegram около 20 МБ. Больше бот не скачает, поэтому
+        # кнопка сохранения не должна обещать файл крупнее этого потолка.
+        configured = _int_between("MEMORY_FILE_MAX_MB", 20, 1, 200)
+        if configured <= _TELEGRAM_GET_FILE_MAX_MB:
+            return configured
+        logger.warning(
+            "memory_file_max_mb_clamped",
+            configured=configured,
+            limit=_TELEGRAM_GET_FILE_MAX_MB,
+        )
+        return _TELEGRAM_GET_FILE_MAX_MB
+
+    @property
+    def memory_files_limit(self) -> int:
+        return _int_at_least("MEMORY_FILES_LIMIT", 50, 1)
+
+    @property
+    def memory_ingest_hourly_limit(self) -> int:
+        return _int_at_least("MEMORY_INGEST_HOURLY_LIMIT", 10, 1)
+
+    @property
+    def memory_ingest_max_concurrent(self) -> int:
+        return _int_between("MEMORY_INGEST_MAX_CONCURRENT", 2, 1, 16)
+
+    @property
+    def memory_chunk_tokens(self) -> int:
+        return _int_at_least("MEMORY_CHUNK_TOKENS", 600, 50)
+
+    @property
+    def memory_chunk_overlap(self) -> int:
+        """Меньше длины чанка: иначе перекрытие съедает весь фрагмент."""
+        overlap = _non_negative_int("MEMORY_CHUNK_OVERLAP", 100)
+        if overlap >= self.memory_chunk_tokens:
+            raise ValueError(
+                "MEMORY_CHUNK_OVERLAP должен быть меньше MEMORY_CHUNK_TOKENS"
+            )
+        return overlap
+
+    @property
+    def memory_max_chunks_per_file(self) -> int:
+        return _int_between("MEMORY_MAX_CHUNKS_PER_FILE", 400, 1, 2000)
+
+    @property
+    def memory_search_top_k(self) -> int:
+        return _int_between("MEMORY_SEARCH_TOP_K", 6, 1, 50)
+
+    @property
+    def memory_search_min_score(self) -> float:
+        raw = _stripped("MEMORY_SEARCH_MIN_SCORE")
+        if not raw:
+            return 0.01
+        try:
+            value = float(raw)
+        except ValueError as exc:
+            raise ValueError(f"MEMORY_SEARCH_MIN_SCORE={raw!r} не число") from exc
+        if not 0.0 <= value <= 1.0:
+            raise ValueError(f"MEMORY_SEARCH_MIN_SCORE={value} должен быть от 0 до 1")
+        return value
+
+    @property
+    def memory_search_max_tokens(self) -> int:
+        return _int_at_least("MEMORY_SEARCH_MAX_TOKENS", 3000, 100)
+
+    @property
+    def memory_vision_max_pages(self) -> int:
+        return _int_between("MEMORY_VISION_MAX_PAGES", 10, 1, 50)
+
+    @property
+    def memory_vision_caption_tokens(self) -> int:
+        return _int_at_least("MEMORY_VISION_CAPTION_TOKENS", 400, 50)
+
+    @property
+    def memory_vision_model(self) -> str:
+        return _model("MEMORY_VISION_MODEL", "google/gemini-3.8-flash")
+
+    @property
+    def memory_rerank_enabled(self) -> bool:
+        return _strict_flag("MEMORY_RERANK_ENABLED", False)
+
+    @property
+    def memory_rerank_model(self) -> str:
+        return _model("MEMORY_RERANK_MODEL", "deepseek/deepseek-v4.1-flash-1017")
+
+    @property
+    def memory_rerank_candidates(self) -> int:
+        return _int_between("MEMORY_RERANK_CANDIDATES", 20, 1, 50)
+
+    @property
+    def memory_decay_enabled(self) -> bool:
+        return _strict_flag("MEMORY_DECAY_ENABLED", True)
+
+    @property
+    def memory_fact_decay_days(self) -> int:
+        return _int_at_least("MEMORY_FACT_DECAY_DAYS", 180, 1)
+
+    @property
+    def memory_superseded_keep_days(self) -> int:
+        return _int_at_least("MEMORY_SUPERSEDED_KEEP_DAYS", 30, 1)
+
+    @property
+    def memory_failed_keep_days(self) -> int:
+        return _int_at_least("MEMORY_FAILED_KEEP_DAYS", 7, 1)
+
+    @property
+    def memory_cleanup_cron_hour(self) -> int:
+        """Час UTC. Ноль — полночь, его нельзя прогнать через проверку «больше нуля»."""
+        raw = _stripped("MEMORY_CLEANUP_CRON_HOUR")
+        if not raw:
+            return 3
+        try:
+            value = int(raw)
+        except ValueError as exc:
+            raise ValueError(
+                f"MEMORY_CLEANUP_CRON_HOUR={raw!r} не целое число"
+            ) from exc
+        if value < 0 or value > 23:
+            raise ValueError(f"MEMORY_CLEANUP_CRON_HOUR={value} должен быть от 0 до 23")
+        return value
+
+    @property
+    def memory_file_facts_enabled(self) -> bool:
+        return _strict_flag("MEMORY_FILE_FACTS_ENABLED", True)
+
+    @property
+    def memory_file_facts_max_chunks(self) -> int:
+        return _int_between("MEMORY_FILE_FACTS_MAX_CHUNKS", 60, 1, 400)
+
+    @property
+    def memory_file_facts_window_chars(self) -> int:
+        return _int_between("MEMORY_FILE_FACTS_WINDOW_CHARS", 6000, 100, 50000)
+
+    @property
+    def memory_file_facts_limit(self) -> int:
+        return _int_between("MEMORY_FILE_FACTS_LIMIT", 20, 1, 100)
+
+    @property
+    def memory_file_facts_hourly_limit(self) -> int:
+        return _int_at_least("MEMORY_FILE_FACTS_HOURLY_LIMIT", 5, 1)
 
 
 _SETTINGS = Settings()

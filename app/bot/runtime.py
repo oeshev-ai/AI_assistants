@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from aiogram.exceptions import TelegramRetryAfter
+from aiogram.types import InaccessibleMessage
 from pydantic import ValidationError
 
 import app.bot.screens as screens
@@ -1837,6 +1838,9 @@ async def _process_user_message_locked(
                 images=len(images),
                 outbound=len(outbound),
             )
+            from app.memory.extract_jobs import schedule_turn_extract
+
+            schedule_turn_extract(assistant, user_id, history_copy, answer)
             if answer and M._should_send_voice_reply(profile, input_kind):
                 await _send_voice_reply(message, assistant, profile, answer)
         except (AssistAIError, httpx.TimeoutException) as exc:
@@ -2606,6 +2610,9 @@ async def _process_vision_message_locked(
                 len(answer),
                 len(images),
             )
+            from app.memory.extract_jobs import schedule_turn_extract
+
+            schedule_turn_extract(assistant, user_id, history_copy, answer)
             if answer and M._should_send_voice_reply(profile, "text"):
                 await _send_voice_reply(message, assistant, profile, answer)
         except (AssistAIError, httpx.TimeoutException) as exc:
@@ -2858,44 +2865,52 @@ async def _return_to_settings(
     profile: AssistantProfile,
     assistant: AssistAIClient,
 ) -> None:
-    """Убирает выбор модели и обновляет экран настройки персоны."""
+    """Возвращает то же сообщение к экрану настройки персоны."""
     text, markup = screens._settings_persona_view(profile, assistant)
-    try:
-        await message.delete()
-    except TelegramBadRequest as exc:
-        logger.warning("Не удалось удалить выбор модели: %s", exc)
     data = await state.get_data()
-    if _SCREEN_PICKER in data:
-        data.pop(_SCREEN_PICKER, None)
-        await state.set_data(data)
+    picker_id = data.pop(_SCREEN_PICKER, None)
     settings_id = data.get(_SCREEN_SETTINGS)
-    bot = message.bot
+    await state.set_data(data)
+    # Старый чат: список моделей был отдельным сообщением под настройками.
     if (
-        isinstance(settings_id, int)
-        and bot is not None
-        and settings_id != message.message_id
+        isinstance(picker_id, int)
+        and picker_id != message.message_id
+        and picker_id != settings_id
     ):
         try:
-            await bot.edit_message_text(
-                text,
-                chat_id=message.chat.id,
-                message_id=settings_id,
-                reply_markup=markup,
-            )
-            return
+            await message.delete()
         except TelegramBadRequest as exc:
-            lowered = str(exc).lower()
-            if "message is not modified" in lowered:
+            logger.warning("Не удалось удалить выбор модели: %s", exc)
+        bot = message.bot
+        if isinstance(settings_id, int) and bot is not None:
+            try:
+                await bot.edit_message_text(
+                    text,
+                    chat_id=message.chat.id,
+                    message_id=settings_id,
+                    reply_markup=markup,
+                )
                 return
-            logger.warning("Не удалось вернуть настройки: %s", exc)
-    sent = await message.answer(text, reply_markup=markup)
-    await state.update_data({_SCREEN_SETTINGS: sent.message_id})
+            except TelegramBadRequest as exc:
+                lowered = str(exc).lower()
+                if "message is not modified" in lowered:
+                    return
+                logger.warning("Не удалось вернуть настройки: %s", exc)
+        sent = await message.answer(text, reply_markup=markup)
+        await state.update_data({_SCREEN_SETTINGS: sent.message_id})
+        return
+    await _edit_inline(message, text, markup)
+    await state.update_data({_SCREEN_SETTINGS: message.message_id})
 
 
 def _query_message(query: CallbackQuery) -> Message | None:
     """Сообщение кнопки. Служебные callback без сообщения пропускаются."""
-    message = query.message
+    message = getattr(query, "message", None)
+    if message is None or isinstance(message, InaccessibleMessage):
+        return None
     if isinstance(message, Message):
+        return message
+    if getattr(message, "chat", None) is not None and hasattr(message, "answer"):
         return message
     return None
 
@@ -3115,7 +3130,14 @@ class _CleanChat(BaseMiddleware):
         try:
             if isinstance(event, Message) and isinstance(state, FSMContext):
                 current = await state.get_state()
-                if current is not None and (event.photo or event.document):
+                from app.bot.states import MemoryFileSG
+
+                waiting_file = current == MemoryFileSG.upload.state
+                if (
+                    current is not None
+                    and not waiting_file
+                    and (event.photo or event.document)
+                ):
                     keep = _KEEP_OUTGOING.set(True)
                     try:
                         await event.answer(
@@ -3404,7 +3426,7 @@ async def _open_model_menu(
     *,
     kind: str,
 ) -> None:
-    """Открывает выбор модели отдельным сообщением. Настройки остаются выше."""
+    """Заменяет экран настроек выбором модели."""
     message = _query_message(query)
     if message is None:
         await query.answer()
@@ -3414,8 +3436,10 @@ async def _open_model_menu(
     except AssistantStorageError as exc:
         await query.answer(exc.message, show_alert=True)
         return
-    await state.update_data({_SCREEN_SETTINGS: message.message_id})
     text, markup = screens._model_picker_parts(profile, assistant, kind)
     await query.answer()
-    sent = await message.answer(text, reply_markup=markup)
-    await state.update_data({_SCREEN_PICKER: sent.message_id})
+    await _edit_inline(message, text, markup)
+    data = await state.get_data()
+    data[_SCREEN_SETTINGS] = message.message_id
+    data.pop(_SCREEN_PICKER, None)
+    await state.set_data(data)

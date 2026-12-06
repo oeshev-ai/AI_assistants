@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 import httpx
@@ -98,7 +97,7 @@ class AssistAIClient(
         )
         register_search_tool(
             self._tools,
-            tavily_api_key=os.getenv("TAVILY_API_KEY", ""),
+            tavily_api_key=self.config.tavily_api_key,
         )
         self.register_tool(GenerateImageTool(self))
         # Late import: media_tools зависит от AssistAIClient.

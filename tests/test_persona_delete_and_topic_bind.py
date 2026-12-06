@@ -107,6 +107,7 @@ async def test_delete_persona_profile_first_then_topics(
         runtime, "_active_profile", AsyncMock(return_value=default_assistant_profile())
     )
     monkeypatch.setattr(runtime, "_menu_for", AsyncMock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(runtime, "_apply_reply_menu", AsyncMock())
     monkeypatch.setattr(runtime, "_edit_inline", AsyncMock())
     monkeypatch.setattr(handlers.screens, "_settings_hub_view", lambda *_a: ("t", None))
 
@@ -324,6 +325,7 @@ async def test_new_topic_without_persona_resets_the_step(
     topics = InMemoryTopicStorage()
     monkeypatch.setattr(runtime, "_reset_flow", AsyncMock())
     monkeypatch.setattr(runtime, "_menu_for", AsyncMock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(runtime, "_apply_reply_menu", AsyncMock())
     monkeypatch.setattr(
         runtime,
         "_active_profile",
@@ -353,6 +355,7 @@ async def test_rename_without_persona_resets_the_step(
     topic_id = (await topics.list_topics(1, "bound"))[0]["id"]
     monkeypatch.setattr(runtime, "_reset_flow", AsyncMock())
     monkeypatch.setattr(runtime, "_menu_for", AsyncMock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(runtime, "_apply_reply_menu", AsyncMock())
     monkeypatch.setattr(
         runtime,
         "_active_profile",

@@ -1,6 +1,6 @@
 # AI Assistants
 
-Telegram-бот с несколькими персонами и темами. Диалог стримится, модель сама вызывает инструменты: погода, валюты, картинки, видео, расшифровка и озвучка. Основной провайдер — Polza.ai, запасной — ProxyAPI, ровно один раз на запрос.
+Telegram-бот с несколькими персонами и темами. Диалог стримится, модель сама вызывает инструменты: погода, валюты, веб-поиск, картинки, видео, расшифровка и озвучка. Основной провайдер — Polza.ai, запасной — ProxyAPI, ровно один раз на запрос.
 
 Стек: Python 3.11, aiogram 3, Redis 7, httpx, arq, Prometheus, Sentry, Docker Compose.
 
@@ -14,7 +14,7 @@ Telegram-бот с несколькими персонами и темами. Д
 - Фото и PDF разбирает Vision. Альбом сначала смотрит дешёвый роутер и решает: правка, новая картинка, разбор или один уточняющий вопрос.
 - Генерация и правка картинок, короткий ролик, расшифровка аудио и видео файлом `transcript.txt`.
 - Файл больше лимита Telegram (~20 МБ) уходит по одноразовой HTTPS-ссылке в Object Storage, затем бот сам делает STT.
-- Погода и курсы валют модель не выдумывает: для них есть отдельные инструменты.
+- Погода, курсы валют и веб-поиск модель не выдумывает: для них есть отдельные инструменты.
 
 Команды: `/start`, `/help`, `/cancel`, `/settings`. Внизу две кнопки: «Персоны» и «Темы». Остальное — inline-кнопки.
 
@@ -86,9 +86,11 @@ SpeechKit (`TTS_PROVIDER=speechkit`) ходит в Yandex TTS v3 и в эту с
 
 Валюты (нужен `EXCHANGERATE_API_KEY`): `convert_currency`.
 
+Веб-поиск (нужен `TAVILY_API_KEY`): `web_search`. Модель вызывает его сама, когда нужны свежие данные или источник. Без ключа инструмента нет. Если `api.tavily.com` отвечает HTML 403, бот говорит, что поиск временно недоступен.
+
 Медиа: `generate_image`, `edit_image`, `generate_video`, `transcribe_media`, `synthesize_speech`, `request_large_media_upload`.
 
-Без ключа погоды или валют соответствующий инструмент не регистрируется. Без `YC_*` и `UPLOAD_PUBLIC_BASE_URL` ссылка на большую загрузку не выдаётся, остальной бот работает.
+Без ключа погоды, валют или веб-поиска соответствующий инструмент не регистрируется. Без `YC_*` и `UPLOAD_PUBLIC_BASE_URL` ссылка на большую загрузку не выдаётся, остальной бот работает.
 
 Загрузка больших файлов: одноразовая страница на health-порту, токен в HttpOnly-cookie, MIME проверяется и по расширению, и по сигнатуре. Объект лежит в Yandex Object Storage (`YC_BUCKET_NAME`, ключи, `YC_S3_ENDPOINT`). После загрузки бот стримит объект на диск и делает STT, не держа файл вторым экземпляром в памяти. Параллельно не больше `UPLOAD_MAX_CONCURRENT` (2) таких задач. Лимит тела — `UPLOAD_MAX_MB` (512). За nginx с TLS нужен `TRUST_PROXY=1` (в Compose уже стоит).
 
@@ -120,13 +122,14 @@ SpeechKit (`TTS_PROVIDER=speechkit`) ходит в Yandex TTS v3 и в эту с
 
 ## Что обязательно в production
 
-Compose сам выставляет `ENVIRONMENT=production`, `REDIS_URL` на сервис `redis`, `REDIS_QUEUE_URL` на `redis-queue` (пароль в percent-encoding), `TRUST_PROXY=1`, health и metrics на `0.0.0.0` внутри контейнера. Наружу порты публикуются только на `127.0.0.1`. Healthcheck бота ходит в `GET /live`. Память контейнеров: Redis состояния 768 МБ, Redis очереди 1280 МБ, бот 1536 МБ, воркер 1024 МБ. Сумма потолков 4608 МБ, у каждого `memswap_limit` равен `mem_limit`, свопа нет. Хосту нужно не меньше 6 ГБ RAM: потолки могут заполниться одновременно, плюс ОС и nginx.
+Compose сам выставляет `ENVIRONMENT=production`, `REDIS_URL` на сервис `redis`, `REDIS_QUEUE_URL` на `redis-queue` (пароль в percent-encoding), `TRUST_PROXY=1`, health и metrics на `0.0.0.0` внутри контейнера. Наружу порты публикуются только на `127.0.0.1`. Healthcheck бота ходит в `GET /live`. Память контейнеров: Redis состояния 768 МБ, Redis очереди 1280 МБ, бот 1536 МБ, воркер 1024 МБ, Postgres 512 МБ. Сумма потолков 5120 МБ, у каждого `memswap_limit` равен `mem_limit`, свопа нет. Хосту нужно не меньше 6 ГБ RAM: потолки могут заполниться одновременно, плюс ОС и nginx. Postgres входит в сумму, только когда поднят профиль `memory`.
 
 Бот завершается с `SystemExit`, если в production:
 
 - пустой `TELEGRAM_ALLOWED_USER_IDS`;
 - оба дневных бюджета равны 0;
 - нет `REDIS_URL` или Redis не отвечает (FSM, общий клиент бюджетов и лимитов, темы, персоны);
+- `MEMORY_ENABLED=1`, а `MEMORY_DB_URL` пустой или без пароля, либо Postgres не открылся;
 - `ARQ_ENABLED=1`, а пул очереди не поднялся — в процесс бота задачи не переносятся.
 
 Локально без Docker пустой allowlist пускает всех, бюджеты могут быть нулевыми, а недоступный Redis заменяется памятью процесса. Эта память не переживает рестарт и не общая между ботом и воркером.
@@ -168,12 +171,42 @@ docker compose up -d --build
 docker compose --profile arq up -d --build
 ```
 
-Воркер — `arq worker.WorkerSettings`. Он выполняет `generate_image_task`, `edit_image_task`, `synthesize_speech_task`, `transcribe_audio_task`. `ARQ_JOB_TIMEOUT` не может быть меньше `180 + POLZA_TOTAL_WAIT + 30` (создание и опрос картинки), иначе воркер не стартует. По умолчанию таймаут задачи 450 с, одна попытка на задачу, одновременно до `ARQ_MAX_JOBS` (10).
+Воркер — `arq worker.WorkerSettings`. Он выполняет `generate_image_task`, `edit_image_task`, `synthesize_speech_task`, `transcribe_audio_task`, `ingest_file_task`, `extract_file_facts_task`. При `MEMORY_ENABLED=1` раз в сутки в `MEMORY_CLEANUP_CRON_HOUR` (UTC) запускается `memory_cleanup_task`. Без воркера очистка не идёт. `MEMORY_DECAY_ENABLED=0` оставляет задачу пустой: явные факты и готовые файлы она не удаляет в любом случае. `ARQ_JOB_TIMEOUT` не может быть меньше `180 + POLZA_TOTAL_WAIT + 30` (создание и опрос картинки), иначе воркер не стартует. По умолчанию таймаут задачи 450 с, одна попытка на задачу, одновременно до `ARQ_MAX_JOBS` (10).
 
 Снимок Redis (профиль `backup`, файлы в `./backups/redis`, хранятся 7 дней):
 
 ```bash
 docker compose --profile backup run --rm redis-backup
+```
+
+## Память
+
+Долговременные факты о пользователе: короткие предпочтения, роль, проекты, ограничения. Они общие для всех персон этого пользователя (скоуп — Telegram `user_id`) и не пишутся в историю темы. В промпт попадает только блок подходящих фактов; при сбое базы или эмбеддинга ответ всё равно уходит, просто без блока.
+
+Файлы (PDF с текстовым слоем, DOCX, текст, готовая расшифровка, фото и скан без текстового слоя) попадают в память только по кнопке «Сохранить в память» под ответом бота. Кнопка ставится, пока файл не больше `MEMORY_FILE_MAX_MB` (20 МБ) — потолок Telegram getFile. Значение выше 20 приводится к 20 и пишется в лог; выше кнопки нет. Фото сохраняется как описание, скан — постранично, не больше `MEMORY_VISION_MAX_PAGES`. Поиск по ним — инструмент `search_memory`, который модель вызывает сама; куски файлов в промпт сами не подмешиваются. На карточке готового файла кнопка «Выделить факты» (`MEMORY_FILE_FACTS_ENABLED`) один раз читает содержимое и пишет факты о пользователе; при ингесте это само не происходит. Такие факты попадают в промпт наравне с фактами из диалога и помечаются «из файла». Удаление файла факты не стирает. «Забудь всё» удаляет и факты, и файлы, и объекты в бакете. Сбой разбора помечает файл как failed и не останавливает чат. Экран «Память» открывается из хаба настроек, не с нижней клавиатуры («Персоны» / «Темы»), и показывает вкладку «Сводка»: только счётчики, без текстов. В меню команд бота `/memory` и `/remember` нет — доступ через «Память» в `/settings` и кнопку «Запомни». Автоочистка снимает протухшие факты из диалога и из файлов, старые замещённые факты диалога и файлов, failed-файлы и сироты в бакете старше суток. Явные факты, в том числе уже заменённые через «Запомни», и готовые файлы остаются до «Забудь всё».
+
+Выключить: `MEMORY_ENABLED=0`. Тогда бот не открывает Postgres, кнопки «Память» нет. Профиль `memory` в этом режиме не нужен.
+
+Включить на Compose: в `.env` задать `MEMORY_ENABLED=1` и `POSTGRES_PASSWORD`, затем
+
+```bash
+docker compose --profile memory up -d --build
+```
+
+`MEMORY_DB_URL` собирает entrypoint из хоста `postgres` и пароля (символы пароля кодируются). Пустой пароль при `ENVIRONMENT=production` и включённой памяти останавливает процесс. Порт Postgres наружу не публикуется. Контейнер свой, не общий с ботом MAX.
+
+Снимок (профиль `backup`, каталог `./backups/postgres`, файлы `memory-*.dump`, 7 дней):
+
+```bash
+docker compose --profile memory --profile backup run --rm pg-backup
+```
+
+Восстановление в ту же базу `memory` (контейнер postgres должен быть запущен):
+
+```bash
+docker compose --profile memory exec -T postgres \
+  pg_restore -U postgres -d memory --clean --if-exists \
+  < ./backups/postgres/memory-STAMP.dump
 ```
 
 Без Docker:
@@ -200,20 +233,27 @@ pytest tests/ -v
 
 `mypy` смотрит `app`, `bot.py` и `worker.py` — тот же набор, что в CI. Каталог `tests/` не входит: тестовые двойники не сходятся со стабами redis-py 5.
 
-`requirements.in` и `requirements-prod.in` задают диапазоны. `requirements.txt` и `requirements-prod.txt` — lock pip-compile: у каждого пакета версия `==` и хеши, общие пакеты совпадают. CI и образ ставят lock, не диапазоны. Образ берёт `requirements-prod.txt` (без pytest, ruff и mypy) и ffmpeg, процесс внутри контейнера идёт не от root. Пересборка lock на Linux (так же считает CI):
+`requirements.in` и `requirements-prod.in` задают диапазоны. `requirements.txt` и `requirements-prod.txt` — lock pip-compile: у каждого пакета версия `==` и хеши, общие пакеты совпадают. CI и образ ставят lock, не диапазоны. Образ берёт `requirements-prod.txt` (без pytest, ruff и mypy) и ffmpeg, процесс внутри контейнера идёт не от root.
+
+Пересобирайте lock **в Linux** (как CI): на Windows `pip-compile` иначе дописывает `colorama` через pytest и другие `# via`-аннотации, и шаг `diff` в CI падает. В `requirements.in` `colorama` указан явно, чтобы пакет не выпадал из lock на Linux. Команда:
 
 ```bash
-pip-compile --no-strip-extras --generate-hashes --output-file=requirements-prod.txt requirements-prod.in
-pip-compile --constraint=requirements-prod.txt --no-strip-extras --generate-hashes --output-file=requirements.txt requirements.in
+docker run --rm -v "$PWD:/src" -w /src python:3.11-slim bash -c '
+  python -m venv /tmp/lock
+  /tmp/lock/bin/pip install -q --upgrade pip
+  /tmp/lock/bin/pip install -q pip-tools==7.7.0
+  /tmp/lock/bin/pip-compile --quiet --no-strip-extras --generate-hashes --output-file=requirements-prod.txt requirements-prod.in
+  /tmp/lock/bin/pip-compile --quiet --constraint=requirements-prod.txt --no-strip-extras --generate-hashes --output-file=requirements.txt requirements.in
+'
 ```
 
-Нужен пакет `pip-tools` 7.7.0. Сначала прод, потом полный файл с `--constraint`, чтобы общие пакеты не разъехались. У этой версии нет флага `--check`: CI ставит `pip-tools==7.7.0`, гоняет те же две команды и сравнивает результат с файлами в репозитории.
+У `pip-tools` 7.7.0 нет флага `--check`: CI ставит ту же версию, гоняет те же две команды и сравнивает **пины и хеши** (строки `# via` отбрасывает — они отличаются на Windows и Linux). Запуск бота в Docker lock не пересобирает: в git должен лежать lock после команды выше.
 
 ## Деплой
 
 CI на push и pull request в `main`: сверка lock с `.in`, ruff, format, mypy, pytest, установка `requirements-prod.txt`, сборка Docker-образа.
 
-После зелёного CI на push в `main` workflow Deploy публикует `ghcr.io/oeshev-ai/ai_assistans:latest` и тег по SHA проверенного коммита. На VPS `docker compose --profile arq pull` сначала скачивает этот SHA (тег только в окружении команды). После успешного pull тот же тег записывается в уже существующий `.env`. Если файла нет, деплой останавливается: пустой `.env` поднял бы стек без токенов и бюджетов. Так на хосте оказывается образ, который прошёл CI, а не плавающий `latest`. Оборванный pull оставляет прежний `APP_IMAGE`. Откат — поставить в `APP_IMAGE` SHA предыдущего зелёного деплоя и снова `compose up`. Второй деплой ждёт, пока первый закончит SSH. `up -d` идёт с профилем `arq`, только если контейнер `worker` уже `running` или `restarting`; иначе поднимаются бот и Redis, а очередь не стартует. Без `APP_IMAGE` Compose собирает локальный тег `ai-assistans:local`.
+После зелёного CI на push в `main` workflow Deploy публикует `ghcr.io/oeshev-ai/ai_assistans:latest` и тег по SHA проверенного коммита. На VPS `docker compose pull` сначала скачивает этот SHA: профиль `arq` всегда, профиль `memory` — если он включён. Тег только в окружении команды. После успешного pull тот же тег записывается в уже существующий `.env`. Если файла нет, деплой останавливается: пустой `.env` поднял бы стек без токенов и бюджетов. Так на хосте оказывается образ, который прошёл CI, а не плавающий `latest`. Оборванный pull оставляет прежний `APP_IMAGE`. Откат — поставить в `APP_IMAGE` SHA предыдущего зелёного деплоя и снова `compose up`. Второй деплой ждёт, пока первый закончит SSH. `up -d` добавляет профиль `arq`, только если контейнер `worker` уже `running` или `restarting`. Профиль `memory` добавляется, если в `.env` `MEMORY_ENABLED` равен `1`, `true`, `yes` или `on`, либо контейнер `postgres` уже `running` или `restarting`. Иначе поднимаются бот и Redis, а очередь и Postgres не стартуют. Без `APP_IMAGE` Compose собирает локальный тег `ai-assistans:local`.
 
 Без секретов `SSH_HOST`, `SSH_USER` и `SSH_PRIVATE_KEY` этот шаг роняет job уже после публикации образа.
 
@@ -227,9 +267,9 @@ VPS: пользователь `deploy`, каталог `/home/deploy/AI_assistan
    APP_IMAGE=ghcr.io/oeshev-ai/ai_assistans:<sha зелёного CI>
    ```
 3. Под `deploy`: `docker login ghcr.io` (PAT с `read:packages`), если пакет private.
-4. Первый раз вручную: `cd /home/deploy/AI_assistans && docker compose --profile arq pull && docker compose up -d`. Если воркер уже запущен, `up` тоже с `--profile arq`. Контейнер бота должен перейти на образ `ghcr.io/oeshev-ai/…`, не `ai-assistans-bot`.
+4. Первый раз вручную: `cd /home/deploy/AI_assistans && docker compose --profile arq pull && docker compose up -d`. Если воркер уже запущен, `up` тоже с `--profile arq`. Для памяти в `.env` нужны `MEMORY_ENABLED=1` и `POSTGRES_PASSWORD`, а первый подъём — `docker compose --profile arq --profile memory up -d`. Контейнер бота должен перейти на образ `ghcr.io/oeshev-ai/…`, не `ai-assistans-bot`.
 5. Секреты репозитория: `SSH_HOST`, `SSH_USER` (`deploy`), `SSH_PRIVATE_KEY` (отдельный ключ для Actions, pubkey в `authorized_keys` у `deploy`).
-6. Шаг `Deploy over SSH` в `.github/workflows/deploy.yml` включён и сам выбирает профиль: образ воркера подтягивается всегда, контейнер пересоздаётся только пока он `running` или `restarting`.
+6. Шаг `Deploy over SSH` в `.github/workflows/deploy.yml` включён и сам выбирает профили: образ воркера подтягивается всегда; профиль `memory` — если флаг включён или контейнер `postgres` уже `running` или `restarting`. Контейнер воркера пересоздаётся, только пока он `running` или `restarting`.
 
 Два Redis, оба с AOF. У состояния политика `volatile-ttl`, у очереди — `noeviction`. Пароль один — `REDIS_PASSWORD`; в URL он percent-encoding, пустой пароль не подставляется, иначе клиент arq ломает AUTH.
 

@@ -347,7 +347,8 @@ async def sg_new_topic_name(
     if not isinstance(assistant_id, str) or not assistant_id:
         await R._reset_flow(state)
         menu = await R._menu_for(chat_id, assistant_storage, topic_storage)
-        await message.answer("Персона для новой темы не выбрана.", reply_markup=menu)
+        await R._apply_reply_menu(message, menu, state)
+        await message.answer("Персона для новой темы не выбрана.")
         return
     try:
         topic_id = await topic_storage.create_topic(chat_id, assistant_id, name)
@@ -364,10 +365,8 @@ async def sg_new_topic_name(
         return
     await R._reset_flow(state)
     logger.info("Новая тема chat_id=%s topic_id=%s", chat_id, topic_id)
-    await message.answer(
-        f"✅ Создана новая тема: '{stored}'. Контекст обнулен.",
-        reply_markup=menu,
-    )
+    await R._apply_reply_menu(message, menu, state)
+    await message.answer(f"✅ Создана новая тема: '{stored}'. Контекст обнулен.")
 
 
 async def sg_rename_topic_name(
@@ -393,14 +392,14 @@ async def sg_rename_topic_name(
     if not isinstance(topic_id, str) or not topic_id:
         await R._reset_flow(state)
         menu = await R._menu_for(chat_id, assistant_storage, topic_storage)
-        await message.answer("Тема для переименования не выбрана.", reply_markup=menu)
+        await R._apply_reply_menu(message, menu, state)
+        await message.answer("Тема для переименования не выбрана.")
         return
     if not isinstance(assistant_id, str) or not assistant_id:
         await R._reset_flow(state)
         menu = await R._menu_for(chat_id, assistant_storage, topic_storage)
-        await message.answer(
-            "Персона для переименования не выбрана.", reply_markup=menu
-        )
+        await R._apply_reply_menu(message, menu, state)
+        await message.answer("Персона для переименования не выбрана.")
         return
     try:
         await topic_storage.rename_topic(chat_id, assistant_id, topic_id, name)

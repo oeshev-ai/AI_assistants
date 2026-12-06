@@ -48,6 +48,9 @@ async def test_cmd_help_answers_help_without_new_topic(
         sent["ensure_topic"] = kwargs.get("ensure_topic", False)
         return "menu"
 
+    async def apply(_message: object, markup: object, _state: object) -> None:
+        sent["applied"] = markup
+
     class _Message:
         chat = SimpleNamespace(id=4)
 
@@ -56,13 +59,16 @@ async def test_cmd_help_answers_help_without_new_topic(
             sent["markup"] = reply_markup
 
     monkeypatch.setattr("app.bot.handlers.commands.R._menu_for", menu)
+    monkeypatch.setattr("app.bot.handlers.commands.R._apply_reply_menu", apply)
     await cmd_help(
         _Message(),  # type: ignore[arg-type]
+        state=None,  # type: ignore[arg-type]
         assistant_storage=None,  # type: ignore[arg-type]
         topic_storage=None,  # type: ignore[arg-type]
     )
     assert sent["text"] == HELP_TEXT
-    assert sent["markup"] == "menu"
+    assert sent["markup"] is None
+    assert sent["applied"] == "menu"
     assert sent["ensure_topic"] is False
     assert sent["menu_args"][0] == 4
 
@@ -78,14 +84,19 @@ async def test_cmd_start_answers_welcome(monkeypatch: pytest.MonkeyPatch) -> Non
     async def reset(_state: object) -> None:
         sent["reset"] = True
 
+    async def apply(_message: object, markup: object, _state: object) -> None:
+        sent["applied"] = markup
+
     class _Message:
         chat = SimpleNamespace(id=4)
 
         async def answer(self, text: str, reply_markup: object = None) -> None:
             sent["text"] = text
+            sent["markup"] = reply_markup
 
     monkeypatch.setattr("app.bot.handlers.commands.R._menu_for", menu)
     monkeypatch.setattr("app.bot.handlers.commands.R._reset_flow", reset)
+    monkeypatch.setattr("app.bot.handlers.commands.R._apply_reply_menu", apply)
     await cmd_start(
         _Message(),  # type: ignore[arg-type]
         state=None,  # type: ignore[arg-type]
@@ -93,6 +104,8 @@ async def test_cmd_start_answers_welcome(monkeypatch: pytest.MonkeyPatch) -> Non
         topic_storage=None,  # type: ignore[arg-type]
     )
     assert sent["text"] == WELCOME
+    assert sent["markup"] is None
+    assert sent["applied"] == "menu"
     assert sent["text"] != HELP_TEXT
     assert sent["ensure_topic"] is True
     assert sent["reset"] is True

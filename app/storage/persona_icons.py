@@ -2,33 +2,33 @@
 
 from __future__ import annotations
 
-DEFAULT_ICON = "🤖"
 PERSONA_ICONS: tuple[str, ...] = (
-    "🤖",
-    "💻",
+    "🧓",
+    "🧑\u200d💻",
     "✍️",
-    "📊",
-    "🎓",
+    "🤵",
+    "🧑\u200d🎓",
     "🌍",
-    "🎨",
-    "⚡",
-    "🔍",
+    "🧑\u200d🎨",
+    "⚡️",
+    "🕵️",
     "🧙",
-    "🧠",
-    "📚",
-    "🩺",
-    "⚖️",
-    "🍳",
-    "🏋️",
-    "✈️",
-    "🎬",
-    "🎵",
-    "🛠️",
+    "🧑🏼\u200d💼",
+    "👨\u200d🏫",
+    "👨\u200d⚕️",
+    "🧑\u200d⚖️",
+    "🧑\u200d🍳",
+    "🥷",
+    "🧑\u200d✈️",
+    "🦸",
+    "🧑\u200d🎤",
+    "🧑\u200d🔧",
 )
+DEFAULT_ICON = PERSONA_ICONS[0]
 
 
 def normalize_icon(raw: str | None) -> str:
-    """Пустое/неизвестное значение → DEFAULT_ICON. Берётся из PERSONA_ICONS."""
+    """Пустое или неизвестное значение заменяется на первую иконку набора."""
     cleaned = (raw or "").strip()
     if cleaned in PERSONA_ICONS:
         return cleaned
@@ -36,5 +36,5 @@ def normalize_icon(raw: str | None) -> str:
 
 
 def persona_label(name: str, icon: str | None) -> str:
-    """Строка для кнопок и заголовков: ``💻 Сеньор-разработчик``."""
+    """Строка для кнопок и заголовков: иконка и имя."""
     return f"{normalize_icon(icon)} {name.strip()}".strip()
