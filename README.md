@@ -233,14 +233,21 @@ pytest tests/ -v
 
 `mypy` смотрит `app`, `bot.py` и `worker.py` — тот же набор, что в CI. Каталог `tests/` не входит: тестовые двойники не сходятся со стабами redis-py 5.
 
-`requirements.in` и `requirements-prod.in` задают диапазоны. `requirements.txt` и `requirements-prod.txt` — lock pip-compile: у каждого пакета версия `==` и хеши, общие пакеты совпадают. CI и образ ставят lock, не диапазоны. Образ берёт `requirements-prod.txt` (без pytest, ruff и mypy) и ffmpeg, процесс внутри контейнера идёт не от root. Пересборка lock на Linux (так же считает CI):
+`requirements.in` и `requirements-prod.in` задают диапазоны. `requirements.txt` и `requirements-prod.txt` — lock pip-compile: у каждого пакета версия `==` и хеши, общие пакеты совпадают. CI и образ ставят lock, не диапазоны. Образ берёт `requirements-prod.txt` (без pytest, ruff и mypy) и ffmpeg, процесс внутри контейнера идёт не от root.
+
+Пересобирайте lock **в Linux** (как CI): на Windows `pip-compile` иначе дописывает `colorama` через pytest и другие `# via`-аннотации, и шаг `diff` в CI падает. В `requirements.in` `colorama` указан явно, чтобы пакет не выпадал из lock на Linux. Команда:
 
 ```bash
-pip-compile --no-strip-extras --generate-hashes --output-file=requirements-prod.txt requirements-prod.in
-pip-compile --constraint=requirements-prod.txt --no-strip-extras --generate-hashes --output-file=requirements.txt requirements.in
+docker run --rm -v "$PWD:/src" -w /src python:3.11-slim bash -c '
+  python -m venv /tmp/lock
+  /tmp/lock/bin/pip install -q --upgrade pip
+  /tmp/lock/bin/pip install -q pip-tools==7.7.0
+  /tmp/lock/bin/pip-compile --quiet --no-strip-extras --generate-hashes --output-file=requirements-prod.txt requirements-prod.in
+  /tmp/lock/bin/pip-compile --quiet --constraint=requirements-prod.txt --no-strip-extras --generate-hashes --output-file=requirements.txt requirements.in
+'
 ```
 
-Нужен пакет `pip-tools` 7.7.0. Сначала прод, потом полный файл с `--constraint`, чтобы общие пакеты не разъехались. У этой версии нет флага `--check`: CI ставит `pip-tools==7.7.0`, гоняет те же две команды и сравнивает результат с файлами в репозитории.
+У `pip-tools` 7.7.0 нет флага `--check`: CI ставит ту же версию, гоняет те же две команды и сравнивает **пины и хеши** (строки `# via` отбрасывает — они отличаются на Windows и Linux). Запуск бота в Docker lock не пересобирает: в git должен лежать lock после команды выше.
 
 ## Деплой
 

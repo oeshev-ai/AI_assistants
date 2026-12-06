@@ -29,6 +29,8 @@ jobs:
           pip install -r requirements.txt
 
       # pip-tools 7.7.0 не имеет --check: тот же pip-compile и diff с файлом в git.
+      # Сверяем только строки пакетов и хешей: комментарии "# via" на Windows
+      # (pytest→colorama) и Linux расходятся, хотя пины одни и те же.
       - name: pip-compile --check
         run: |
           python -m venv /tmp/lock-check
@@ -38,8 +40,11 @@ jobs:
           cp requirements.txt /tmp/requirements.txt
           /tmp/lock-check/bin/pip-compile --quiet --no-strip-extras --generate-hashes --output-file=requirements-prod.txt requirements-prod.in
           /tmp/lock-check/bin/pip-compile --quiet --constraint=requirements-prod.txt --no-strip-extras --generate-hashes --output-file=requirements.txt requirements.in
-          diff -u /tmp/requirements-prod.txt requirements-prod.txt
-          diff -u /tmp/requirements.txt requirements.txt
+          normalize_lock() {
+            grep -E '^[A-Za-z0-9_.-]+==|^[[:space:]]+--hash=' "$1" | sed 's/[[:space:]]*$//'
+          }
+          diff -u <(normalize_lock /tmp/requirements-prod.txt) <(normalize_lock requirements-prod.txt)
+          diff -u <(normalize_lock /tmp/requirements.txt) <(normalize_lock requirements.txt)
 
       - name: Ruff
         run: |
