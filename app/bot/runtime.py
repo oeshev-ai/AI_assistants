@@ -2865,38 +2865,42 @@ async def _return_to_settings(
     profile: AssistantProfile,
     assistant: AssistAIClient,
 ) -> None:
-    """Убирает выбор модели и обновляет экран настройки персоны."""
+    """Возвращает то же сообщение к экрану настройки персоны."""
     text, markup = screens._settings_persona_view(profile, assistant)
-    try:
-        await message.delete()
-    except TelegramBadRequest as exc:
-        logger.warning("Не удалось удалить выбор модели: %s", exc)
     data = await state.get_data()
-    if _SCREEN_PICKER in data:
-        data.pop(_SCREEN_PICKER, None)
-        await state.set_data(data)
+    picker_id = data.pop(_SCREEN_PICKER, None)
     settings_id = data.get(_SCREEN_SETTINGS)
-    bot = message.bot
+    await state.set_data(data)
+    # Старый чат: список моделей был отдельным сообщением под настройками.
     if (
-        isinstance(settings_id, int)
-        and bot is not None
-        and settings_id != message.message_id
+        isinstance(picker_id, int)
+        and picker_id != message.message_id
+        and picker_id != settings_id
     ):
         try:
-            await bot.edit_message_text(
-                text,
-                chat_id=message.chat.id,
-                message_id=settings_id,
-                reply_markup=markup,
-            )
-            return
+            await message.delete()
         except TelegramBadRequest as exc:
-            lowered = str(exc).lower()
-            if "message is not modified" in lowered:
+            logger.warning("Не удалось удалить выбор модели: %s", exc)
+        bot = message.bot
+        if isinstance(settings_id, int) and bot is not None:
+            try:
+                await bot.edit_message_text(
+                    text,
+                    chat_id=message.chat.id,
+                    message_id=settings_id,
+                    reply_markup=markup,
+                )
                 return
-            logger.warning("Не удалось вернуть настройки: %s", exc)
-    sent = await message.answer(text, reply_markup=markup)
-    await state.update_data({_SCREEN_SETTINGS: sent.message_id})
+            except TelegramBadRequest as exc:
+                lowered = str(exc).lower()
+                if "message is not modified" in lowered:
+                    return
+                logger.warning("Не удалось вернуть настройки: %s", exc)
+        sent = await message.answer(text, reply_markup=markup)
+        await state.update_data({_SCREEN_SETTINGS: sent.message_id})
+        return
+    await _edit_inline(message, text, markup)
+    await state.update_data({_SCREEN_SETTINGS: message.message_id})
 
 
 def _query_message(query: CallbackQuery) -> Message | None:
@@ -3422,7 +3426,7 @@ async def _open_model_menu(
     *,
     kind: str,
 ) -> None:
-    """Открывает выбор модели отдельным сообщением. Настройки остаются выше."""
+    """Заменяет экран настроек выбором модели."""
     message = _query_message(query)
     if message is None:
         await query.answer()
@@ -3432,8 +3436,10 @@ async def _open_model_menu(
     except AssistantStorageError as exc:
         await query.answer(exc.message, show_alert=True)
         return
-    await state.update_data({_SCREEN_SETTINGS: message.message_id})
     text, markup = screens._model_picker_parts(profile, assistant, kind)
     await query.answer()
-    sent = await message.answer(text, reply_markup=markup)
-    await state.update_data({_SCREEN_PICKER: sent.message_id})
+    await _edit_inline(message, text, markup)
+    data = await state.get_data()
+    data[_SCREEN_SETTINGS] = message.message_id
+    data.pop(_SCREEN_PICKER, None)
+    await state.set_data(data)

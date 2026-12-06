@@ -67,12 +67,6 @@ def _preset_pending_markup(preset_id: str) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="✏️ Создать и настроить",
-                    callback_data=f"preset:edit:{preset_id}",
-                )
-            ],
-            [
-                InlineKeyboardButton(
                     text="← К каталогу",
                     callback_data="preset:list",
                 )
@@ -302,14 +296,19 @@ async def on_preset_edit(query: CallbackQuery, state: FSMContext) -> None:
                     text="Оставить как есть",
                     callback_data="asst:keep_prompt",
                 )
-            ]
+            ],
+            [
+                InlineKeyboardButton(
+                    text="Отмена",
+                    callback_data="settings:open",
+                )
+            ],
         ]
     )
     await R._edit_inline(
         message,
         f"Промпт пресета «{persona_label(preset.name, preset.icon)}»:\n\n"
         f"{preset.system_prompt}\n\n"
-        "Пришлите свой промпт (≥10 символов) или оставьте пресетный.\n"
-        "/cancel — отмена",
+        "Пришлите свой промпт (≥10 символов) или оставьте пресетный.",
         keep,
     )

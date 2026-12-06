@@ -10,7 +10,9 @@ import app.bot.screens as screens
 from app.bot import runtime as R
 from app.bot.constants import (
     _SCREEN_MEMORY,
+    _SCREEN_SETTINGS,
     AssistantStorage,
+    AssistantStorageError,
     CallbackQuery,
     FSMContext,
     Message,
@@ -172,13 +174,23 @@ async def on_menu_memory(
     state: FSMContext,
     memory_store: FactStore | None = None,
 ) -> None:
+    """Открывает память в том же сообщении, что и /settings — без дублей."""
     message = R._query_message(query)
     if message is None:
         await query.answer()
         return
     await query.answer()
-    if not await open_memory(message, state, memory_store, user_id=query.from_user.id):
+    if not _ready(memory_store) or memory_store is None:
         await message.answer(_OFF)
+        return
+    text, markup = screens._memory_home_markup()
+    await R._edit_inline(message, text, markup)
+    await state.update_data(
+        {
+            _SCREEN_MEMORY: message.message_id,
+            _SCREEN_SETTINGS: message.message_id,
+        }
+    )
 
 
 async def on_memory_list(
@@ -371,13 +383,24 @@ async def on_memory_settings(
     assistant: AssistAIClient,
     assistant_storage: AssistantStorage,
 ) -> None:
-    """Назад из меню памяти открывает настройки."""
+    """Назад из меню памяти возвращает к /settings в том же сообщении."""
     message = R._query_message(query)
     if message is None:
         await query.answer()
         return
+    try:
+        profile = await R._active_profile(message.chat.id, assistant_storage)
+    except AssistantStorageError as exc:
+        await query.answer(exc.message, show_alert=True)
+        return
     await query.answer()
-    await R._open_settings(message, assistant, assistant_storage, state)
+    await R._drop_flow(state)
+    text, markup = screens._settings_hub_view(profile)
+    await R._edit_inline(message, text, markup)
+    data = await state.get_data()
+    data[_SCREEN_SETTINGS] = message.message_id
+    data.pop(_SCREEN_MEMORY, None)
+    await state.set_data(data)
 
 
 async def on_memory_done(query: CallbackQuery, state: FSMContext) -> None:

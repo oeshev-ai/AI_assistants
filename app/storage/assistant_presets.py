@@ -41,7 +41,7 @@ class AssistantPreset(BaseModel):
 ASSISTANT_PRESETS: tuple[AssistantPreset, ...] = (
     AssistantPreset(
         id="helper",
-        icon="🤖",
+        icon=PERSONA_ICONS[10],
         name="Помощник",
         summary="Повседневные вопросы, погода, курсы, картинки",
         system_prompt=(
@@ -56,7 +56,7 @@ ASSISTANT_PRESETS: tuple[AssistantPreset, ...] = (
     ),
     AssistantPreset(
         id="dev",
-        icon="💻",
+        icon=PERSONA_ICONS[1],
         name="Сеньор-разработчик",
         summary="Код, ревью и архитектура без воды",
         system_prompt=(
@@ -74,7 +74,7 @@ ASSISTANT_PRESETS: tuple[AssistantPreset, ...] = (
     ),
     AssistantPreset(
         id="copywriter",
-        icon="✍️",
+        icon=PERSONA_ICONS[2],
         name="Копирайтер",
         summary="Посты, сторителлинг, слоганы",
         system_prompt=(
@@ -90,7 +90,7 @@ ASSISTANT_PRESETS: tuple[AssistantPreset, ...] = (
     ),
     AssistantPreset(
         id="analyst",
-        icon="📊",
+        icon=PERSONA_ICONS[3],
         name="Бизнес-аналитик",
         summary="Вывод, аргументы, рекомендации",
         system_prompt=(
@@ -106,7 +106,7 @@ ASSISTANT_PRESETS: tuple[AssistantPreset, ...] = (
     ),
     AssistantPreset(
         id="tutor",
-        icon="🎓",
+        icon=PERSONA_ICONS[4],
         name="Репетитор",
         summary="Объясняет просто, с аналогиями",
         system_prompt=(
@@ -124,7 +124,7 @@ ASSISTANT_PRESETS: tuple[AssistantPreset, ...] = (
     ),
     AssistantPreset(
         id="translator",
-        icon="🌍",
+        icon=PERSONA_ICONS[5],
         name="Переводчик",
         summary="Перевод с сохранением стиля и тона",
         system_prompt=(
@@ -143,7 +143,7 @@ ASSISTANT_PRESETS: tuple[AssistantPreset, ...] = (
     ),
     AssistantPreset(
         id="artist",
-        icon="🎨",
+        icon=PERSONA_ICONS[6],
         name="Художник",
         summary="Сразу рисует по запросу",
         system_prompt=(
@@ -159,7 +159,7 @@ ASSISTANT_PRESETS: tuple[AssistantPreset, ...] = (
     ),
     AssistantPreset(
         id="eco",
-        icon="⚡",
+        icon=PERSONA_ICONS[7],
         name="Быстрый помощник",
         summary="Короткие ответы, экономный режим",
         system_prompt=(
@@ -174,7 +174,7 @@ ASSISTANT_PRESETS: tuple[AssistantPreset, ...] = (
     ),
     AssistantPreset(
         id="docs",
-        icon="🔍",
+        icon=PERSONA_ICONS[8],
         name="Аналитик документов",
         summary="Разбор фото, сканов и PDF",
         system_prompt=(
@@ -191,7 +191,7 @@ ASSISTANT_PRESETS: tuple[AssistantPreset, ...] = (
     ),
     AssistantPreset(
         id="tale",
-        icon="🧙",
+        icon=PERSONA_ICONS[9],
         name="Сказочник",
         summary="Истории и картинки для детей",
         system_prompt=(

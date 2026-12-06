@@ -25,15 +25,25 @@ class _State:
     async def get_data(self) -> dict[str, Any]:
         return dict(self.data)
 
+    async def update_data(
+        self, data: dict[str, Any] | None = None, **kwargs: Any
+    ) -> dict[str, Any]:
+        if data:
+            kwargs.update(data)
+        self.data.update(kwargs)
+        return dict(self.data)
+
 
 class _Message:
     def __init__(self, text: str, chat_id: int = 4) -> None:
         self.text = text
         self.chat = SimpleNamespace(id=chat_id)
+        self.bot = None
         self.answers: list[str] = []
 
-    async def answer(self, text: str, **_kwargs: Any) -> None:
+    async def answer(self, text: str, **_kwargs: Any) -> SimpleNamespace:
         self.answers.append(text)
+        return SimpleNamespace(message_id=1)
 
 
 @pytest.mark.asyncio
@@ -94,4 +104,4 @@ async def test_edit_prompt_strips_and_rejects_over_limit(
         item for item in await storage.list_assistants(chat_id) if item.id == profile.id
     )
     assert still.system_prompt == "Ты отвечаешь коротко и по делу."
-    assert blank.answers == ["Промпт минимум 10 символов. /cancel — отмена."]
+    assert blank.answers == ["Промпт минимум 10 символов."]

@@ -22,7 +22,6 @@ from app.bot.constants import (
     CallbackQuery,
     FSMContext,
     Message,
-    TelegramBadRequest,
     TopicHistoryStorage,
     TopicStorageError,
     ValidationError,
@@ -130,12 +129,19 @@ async def on_asst_rename_ask(
         await query.answer("Ассистент не найден", show_alert=True)
         return
     await state.set_state(EditAssistantSG.name)
-    await state.update_data(id=profile.id, name=profile.name)
+    await state.update_data(
+        {
+            "id": profile.id,
+            "name": profile.name,
+            _SCREEN_SETTINGS: message.message_id,
+        }
+    )
     await query.answer()
     await R._edit_or_answer(
         query,
         f"Текущее имя: «{persona_label(profile.name, profile.icon)}»\n\n"
-        "Введите новое имя (1–50 символов). /cancel — отмена.",
+        "Введите новое имя (1–50 символов).",
+        M._cancel_keyboard("settings:persona"),
     )
 
 
@@ -148,7 +154,13 @@ async def sg_edit_name(
     """Сохраняет новое имя выбранной персоны."""
     name = (message.text or "").strip()
     if not name or len(name) > 50:
-        await message.answer("Имя: 1–50 символов. /cancel — отмена.")
+        await R._upsert_screen(
+            message,
+            state,
+            _SCREEN_SETTINGS,
+            "Имя: 1–50 символов.",
+            M._cancel_keyboard("settings:persona"),
+        )
         return
     data = await state.get_data()
     profile_id = data.get("id")
@@ -169,14 +181,20 @@ async def sg_edit_name(
         await R._reply_profile_error(message)
         return
     except ValidationError:
-        await message.answer("Имя: 1–50 символов. /cancel — отмена.")
+        await R._upsert_screen(
+            message,
+            state,
+            _SCREEN_SETTINGS,
+            "Имя: 1–50 символов.",
+            M._cancel_keyboard("settings:persona"),
+        )
         return
+    screen_id = data.get(_SCREEN_SETTINGS)
     await R._reset_flow(state)
+    if isinstance(screen_id, int):
+        await state.update_data({_SCREEN_SETTINGS: screen_id})
     logger.info(
         "Обновлено имя ассистента chat_id=%s id=%s", message.chat.id, updated.id
-    )
-    await message.answer(
-        f"✅ Имя ассистента изменено на «{persona_label(updated.name, updated.icon)}»."
     )
     await R._open_persona_settings(message, assistant, assistant_storage, state)
 
@@ -200,14 +218,20 @@ async def on_asst_edit_ask(
         await query.answer("Ассистент не найден", show_alert=True)
         return
     await state.set_state(EditAssistantSG.prompt)
-    await state.update_data(id=profile.id, name=profile.name)
+    await state.update_data(
+        {
+            "id": profile.id,
+            "name": profile.name,
+            _SCREEN_SETTINGS: message.message_id,
+        }
+    )
     await query.answer()
     await R._edit_or_answer(
         query,
         f"Промпт ассистента «{persona_label(profile.name, profile.icon)}»:\n\n"
         f"{profile.system_prompt}\n\n"
-        f"Пришлите новый промпт (10–{MAX_MESSAGE_LENGTH} символов). "
-        "/cancel — отмена.",
+        f"Пришлите новый промпт (10–{MAX_MESSAGE_LENGTH} символов).",
+        M._cancel_keyboard("settings:persona"),
     )
 
 
@@ -220,12 +244,21 @@ async def sg_edit_prompt(
     """Сохраняет новый системный промпт выбранной персоны."""
     prompt = (message.text or "").strip()
     if len(prompt) < 10:
-        await message.answer("Промпт минимум 10 символов. /cancel — отмена.")
+        await R._upsert_screen(
+            message,
+            state,
+            _SCREEN_SETTINGS,
+            "Промпт минимум 10 символов.",
+            M._cancel_keyboard("settings:persona"),
+        )
         return
     if len(prompt) > MAX_MESSAGE_LENGTH:
-        await message.answer(
-            f"Промпт слишком длинный. Максимум {MAX_MESSAGE_LENGTH} символов. "
-            "/cancel — отмена."
+        await R._upsert_screen(
+            message,
+            state,
+            _SCREEN_SETTINGS,
+            f"Промпт слишком длинный. Максимум {MAX_MESSAGE_LENGTH} символов.",
+            M._cancel_keyboard("settings:persona"),
         )
         return
     data = await state.get_data()
@@ -247,14 +280,20 @@ async def sg_edit_prompt(
         await R._reply_profile_error(message)
         return
     except ValidationError:
-        await message.answer("Промпт минимум 10 символов. /cancel — отмена.")
+        await R._upsert_screen(
+            message,
+            state,
+            _SCREEN_SETTINGS,
+            "Промпт минимум 10 символов.",
+            M._cancel_keyboard("settings:persona"),
+        )
         return
+    screen_id = data.get(_SCREEN_SETTINGS)
     await R._reset_flow(state)
+    if isinstance(screen_id, int):
+        await state.update_data({_SCREEN_SETTINGS: screen_id})
     logger.info(
         "Обновлён промпт ассистента chat_id=%s id=%s", message.chat.id, updated.id
-    )
-    await message.answer(
-        f"✅ Промпт ассистента «{persona_label(updated.name, updated.icon)}» обновлён."
     )
     await R._open_persona_settings(message, assistant, assistant_storage, state)
 
@@ -348,23 +387,42 @@ async def on_asst_new_start(query: CallbackQuery, state: FSMContext) -> None:
         return
     await R._drop_flow(state)
     await state.set_state(NewAssistantSG.name)
-    await state.update_data(flow_icon=DEFAULT_ICON)
+    await state.update_data(
+        {
+            "flow_icon": DEFAULT_ICON,
+            _SCREEN_SETTINGS: message.message_id,
+        }
+    )
     await query.answer()
-    await message.answer("Введите имя персоны (1–50 символов).\n/cancel — отмена")
+    await R._edit_inline(
+        message,
+        "Введите имя персоны (1–50 символов).",
+        M._cancel_keyboard("settings:open"),
+    )
 
 
 async def sg_new_assistant_name(message: Message, state: FSMContext) -> None:
     """Принимает имя персоны и переходит к промпту."""
     name = (message.text or "").strip()
     if not name or len(name) > 50:
-        await message.answer("Введите имя персоны (1–50 символов).\n/cancel — отмена")
+        await R._upsert_screen(
+            message,
+            state,
+            _SCREEN_SETTINGS,
+            "Введите имя персоны (1–50 символов).",
+            M._cancel_keyboard("settings:open"),
+        )
         return
     data = await state.get_data()
     icon = data.get("flow_icon") or DEFAULT_ICON
     await state.update_data(flow_name=name, flow_icon=normalize_icon(str(icon)))
     await state.set_state(NewAssistantSG.prompt)
-    await message.answer(
-        "Пришлите системный промпт (мин. 10 символов).\n/cancel — отмена"
+    await R._upsert_screen(
+        message,
+        state,
+        _SCREEN_SETTINGS,
+        "Пришлите системный промпт (мин. 10 символов).",
+        M._cancel_keyboard("settings:open"),
     )
 
 
@@ -374,38 +432,37 @@ async def sg_new_assistant_prompt(
     """Принимает промпт, убирает прошлый экран мастера и показывает модели."""
     prompt = (message.text or "").strip()
     if len(prompt) < 10:
-        await message.answer(
-            "Пришлите системный промпт (мин. 10 символов).\n/cancel — отмена"
+        await R._upsert_screen(
+            message,
+            state,
+            _SCREEN_SETTINGS,
+            "Пришлите системный промпт (мин. 10 символов).",
+            M._cancel_keyboard("settings:open"),
         )
         return
     await state.update_data(flow_prompt=prompt)
     await state.set_state(NewAssistantSG.models)
     data = await state.get_data()
-    prev_id = data.get(_SCREEN_SETTINGS)
-    bot = message.bot
-    if isinstance(prev_id, int) and bot is not None:
-        try:
-            await bot.delete_message(chat_id=message.chat.id, message_id=prev_id)
-        except TelegramBadRequest as exc:
-            logger.debug(
-                "draft_screen_delete_gone",
-                chat_id=message.chat.id,
-                message_id=prev_id,
-                error=str(exc),
-            )
-        await R._forget_message_screens(state, prev_id)
-    data = await state.get_data()
-    sent = await message.answer(
+    await R._upsert_screen(
+        message,
+        state,
+        _SCREEN_SETTINGS,
         screens._draft_models_text(data, assistant),
-        reply_markup=screens._draft_models_keyboard(data),
+        screens._draft_models_keyboard(data),
     )
-    await state.update_data({_SCREEN_SETTINGS: sent.message_id})
 
 
-async def sg_new_assistant_models(message: Message) -> None:
-    """На шаге моделей текст не уходит в языковую модель."""
-    await message.answer(
-        "Выберите модели кнопками или нажмите «Готово».\n/cancel — отмена"
+async def sg_new_assistant_models(
+    message: Message, state: FSMContext, assistant: AssistAIClient
+) -> None:
+    """На шаге моделей текст не уходит в языковую модель: экран остаётся прежним."""
+    data = await state.get_data()
+    await R._upsert_screen(
+        message,
+        state,
+        _SCREEN_SETTINGS,
+        screens._draft_models_text(data, assistant),
+        screens._draft_models_keyboard(data),
     )
 
 
@@ -464,7 +521,11 @@ async def on_asst_new_commit(
     if not isinstance(name, str) or not isinstance(prompt, str):
         await query.answer("Имя 1–50, промпт ≥ 10", show_alert=True)
         await state.set_state(NewAssistantSG.name)
-        await message.answer("Введите имя персоны (1–50 символов).\n/cancel — отмена")
+        await R._edit_inline(
+            message,
+            "Введите имя персоны (1–50 символов).",
+            M._cancel_keyboard("settings:open"),
+        )
         return
     try:
         fields: dict[str, Any] = {
@@ -485,7 +546,11 @@ async def on_asst_new_commit(
     except ValidationError:
         await query.answer("Имя 1–50, промпт ≥ 10", show_alert=True)
         await state.set_state(NewAssistantSG.name)
-        await message.answer("Введите имя персоны (1–50 символов).\n/cancel — отмена")
+        await R._edit_inline(
+            message,
+            "Введите имя персоны (1–50 символов).",
+            M._cancel_keyboard("settings:open"),
+        )
         return
     # До записи: иначе сбой активации оставит персону без id в FSM,
     # и следующее «Готово» создаст вторую.
@@ -530,14 +595,18 @@ async def on_asst_icon_menu(
     except AssistantStorageError as exc:
         await query.answer(exc.message, show_alert=True)
         return
-    await state.update_data({_SCREEN_SETTINGS: message.message_id, "id": profile.id})
     label = persona_label(profile.name, profile.icon)
     await query.answer()
-    sent = await message.answer(
+    await R._edit_inline(
+        message,
         f"Иконка персоны: {label}",
-        reply_markup=screens._icons_keyboard("set_icon", profile.icon),
+        screens._icons_keyboard("set_icon", profile.icon),
     )
-    await state.update_data({_SCREEN_PICKER: sent.message_id})
+    data = await state.get_data()
+    data[_SCREEN_SETTINGS] = message.message_id
+    data["id"] = profile.id
+    data.pop(_SCREEN_PICKER, None)
+    await state.set_data(data)
 
 
 async def on_set_persona_icon(

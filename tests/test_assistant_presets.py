@@ -19,7 +19,12 @@ from app.storage.assistant_presets import (
     validate_catalog,
 )
 from app.storage.assistant_storage import DEFAULT_PERSONA_PROMPT, AssistantProfile
-from app.storage.persona_icons import DEFAULT_ICON, normalize_icon, persona_label
+from app.storage.persona_icons import (
+    DEFAULT_ICON,
+    PERSONA_ICONS,
+    normalize_icon,
+    persona_label,
+)
 
 
 def test_validate_catalog_passes() -> None:
@@ -103,7 +108,7 @@ def test_speechkit_preset_uses_its_voices_and_opus() -> None:
     )
     preset = AssistantPreset(
         id="speaker",
-        icon="🎵",
+        icon=PERSONA_ICONS[18],
         name="Диктор",
         summary="Озвучка SpeechKit",
         system_prompt="Ты диктор. Говори ясно и коротко, без лишних вступлений.",
@@ -137,7 +142,7 @@ def test_old_profile_without_icon_defaults() -> None:
             "system_prompt": DEFAULT_PERSONA_PROMPT,
         }
     )
-    assert profile.icon == "🤖"
+    assert profile.icon == DEFAULT_ICON
 
 
 def test_empty_icon_normalized() -> None:
@@ -149,12 +154,12 @@ def test_empty_icon_normalized() -> None:
             "icon": "",
         }
     )
-    assert profile.icon == "🤖"
+    assert profile.icon == DEFAULT_ICON
 
 
 def test_persona_label_and_normalize_icon() -> None:
     assert normalize_icon(None) == DEFAULT_ICON
     assert normalize_icon("???") == DEFAULT_ICON
-    assert normalize_icon("💻") == "💻"
-    assert persona_label("Dev", "💻") == "💻 Dev"
+    assert normalize_icon(PERSONA_ICONS[1]) == PERSONA_ICONS[1]
+    assert persona_label("Dev", PERSONA_ICONS[1]) == f"{PERSONA_ICONS[1]} Dev"
     assert persona_label("Dev", None) == f"{DEFAULT_ICON} Dev"

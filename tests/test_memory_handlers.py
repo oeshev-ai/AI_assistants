@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from app.bot.constants import _SCREEN_MEMORY, _SCREEN_SETTINGS
 from app.bot.handlers import commands
 from app.bot.handlers.memory import (
     _ASK,
@@ -22,6 +23,8 @@ from app.bot.handlers.memory import (
     on_memory_forget_yes,
     on_memory_page,
     on_memory_remember,
+    on_memory_settings,
+    on_menu_memory,
     sg_remember_text,
 )
 from app.bot.handlers.memory_files import (
@@ -161,6 +164,59 @@ async def test_remember_and_add_file_use_cancel_button(
         "mem:file:cancel",
         "mem:facts:cancel",
     ]
+
+
+@pytest.mark.asyncio
+async def test_settings_memory_replaces_same_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Настройки → Память → Назад правят одно сообщение, не шлют новое."""
+    monkeypatch.setenv("MEMORY_ENABLED", "1")
+    edits: list[str] = []
+
+    async def edit(_message: object, text: str, _markup: object) -> None:
+        edits.append(text)
+
+    async def boom_upsert(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("upsert must not create a second settings/memory message")
+
+    async def drop_flow(_state: object) -> None:
+        return None
+
+    async def active_profile(chat_id: int, _storage: object) -> object:
+        del chat_id
+        return SimpleNamespace(name="Стандартный", icon="")
+
+    monkeypatch.setattr("app.bot.handlers.memory.R._edit_inline", edit)
+    monkeypatch.setattr("app.bot.handlers.memory.R._upsert_screen", boom_upsert)
+    monkeypatch.setattr("app.bot.handlers.memory.R._drop_flow", drop_flow)
+    monkeypatch.setattr("app.bot.handlers.memory.R._active_profile", active_profile)
+    state = memory_state(70, 1)
+    await state.update_data({_SCREEN_SETTINGS: 42})
+    message = _message(1)
+    message.message_id = 42
+
+    await on_menu_memory(
+        _Query("menu:memory", 1, message),  # type: ignore[arg-type]
+        state,
+        memory_store=SimpleNamespace(),  # type: ignore[arg-type]
+    )
+    assert edits == ["Память"]
+    assert message.sent == []
+    data = await state.get_data()
+    assert data[_SCREEN_MEMORY] == 42
+    assert data[_SCREEN_SETTINGS] == 42
+
+    await on_memory_settings(
+        _Query("mem:settings", 1, message),  # type: ignore[arg-type]
+        state,
+        assistant=SimpleNamespace(),  # type: ignore[arg-type]
+        assistant_storage=SimpleNamespace(),  # type: ignore[arg-type]
+    )
+    assert edits[-1].startswith("Настройки")
+    data = await state.get_data()
+    assert _SCREEN_MEMORY not in data
+    assert data[_SCREEN_SETTINGS] == 42
 
 
 @pytest.mark.asyncio
