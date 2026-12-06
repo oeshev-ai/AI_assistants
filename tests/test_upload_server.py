@@ -333,7 +333,9 @@ def test_forwarded_proto_requires_trust_proxy(monkeypatch: pytest.MonkeyPatch) -
     assert _request_is_https(req) is True  # type: ignore[arg-type]
 
 
-def test_legacy_presign_routes_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_upload_page_can_put_straight_to_storage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("UPLOAD_LEGACY_PRESIGN", "0")
     store = UploadSessionStore(redis=None)
     app = web.Application()
@@ -349,9 +351,9 @@ def test_legacy_presign_routes_off_by_default(monkeypatch: pytest.MonkeyPatch) -
         formatter = info.get("formatter") or info.get("path") or ""
         paths.append(str(formatter))
     joined = " ".join(paths)
-    assert "{upload_id}/file" in joined or "/file" in joined
-    assert "presign" not in joined
-    assert "complete" not in joined
+    assert "/file" in joined
+    assert "presign" in joined
+    assert "complete" in joined
 
 
 @pytest.mark.asyncio

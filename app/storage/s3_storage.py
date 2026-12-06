@@ -130,6 +130,30 @@ def _rule_prefix(rule: dict[str, Any]) -> str:
     return prefix if isinstance(prefix, str) else ""
 
 
+def upload_cors_rule(origin: str) -> dict[str, Any]:
+    """Браузерный PUT в бакет с страницы загрузки."""
+    return {
+        "AllowedOrigins": [origin],
+        "AllowedMethods": ["GET", "PUT", "HEAD"],
+        "AllowedHeaders": ["*"],
+        "ExposeHeaders": ["ETag"],
+        "MaxAgeSeconds": 3600,
+    }
+
+
+def cors_allows_put(rules: list[dict[str, Any]], origin: str) -> bool:
+    for rule in rules:
+        origins = rule.get("AllowedOrigins")
+        methods = rule.get("AllowedMethods")
+        if not isinstance(origins, list) or origin not in origins:
+            continue
+        if isinstance(methods, list) and "PUT" in {
+            str(item).upper() for item in methods
+        }:
+            return True
+    return False
+
+
 def _transcript_lifecycle_rule() -> dict[str, Any]:
     return {
         "ID": _TRANSCRIPT_LIFECYCLE_ID,
@@ -290,6 +314,39 @@ class S3Storage:
             raise S3StorageError("Не удалось задать срок хранения расшифровок") from exc
         self._transcript_lifecycle_ready = True
 
+    async def ensure_upload_cors(self, origin: str) -> None:
+        """Разрешает браузеру PUT в бакет со страницы большой загрузки."""
+        if not origin or getattr(self, "_upload_cors_origin", "") == origin:
+            return
+
+        def _apply() -> None:
+            rules: list[dict[str, Any]] = []
+            try:
+                payload = self._client.get_bucket_cors(Bucket=self.config.bucket)
+            except _storage_error_types() as exc:
+                if _error_code(exc) not in {"NoSuchCORSConfiguration"}:
+                    raise
+                payload = {}
+            current = payload.get("CORSRules") if isinstance(payload, dict) else None
+            if isinstance(current, list):
+                rules = [rule for rule in current if isinstance(rule, dict)]
+            if cors_allows_put(rules, origin):
+                return
+            rules.append(upload_cors_rule(origin))
+            self._client.put_bucket_cors(
+                Bucket=self.config.bucket,
+                CORSConfiguration={"CORSRules": rules},
+            )
+
+        try:
+            await asyncio.to_thread(_apply)
+        except _storage_error_types() as exc:
+            logger.exception("s3_cors_failed", error=_error_code(exc))
+            raise S3StorageError(
+                "Не удалось открыть бакет для прямой загрузки"
+            ) from exc
+        self._upload_cors_origin = origin
+
     def _lifecycle_rules(self) -> list[dict[str, Any]]:
         try:
             payload = self._client.get_bucket_lifecycle_configuration(
@@ -310,11 +367,18 @@ class S3Storage:
         """Загружает локальный файл в бакет (серверный PUT, без CORS браузера)."""
 
         def _upload() -> None:
+            from boto3.s3.transfer import TransferConfig
+
             self._client.upload_file(
                 file_path,
                 self.config.bucket,
                 object_key,
                 ExtraArgs={"ContentType": content_type},
+                Config=TransferConfig(
+                    multipart_threshold=8 * 1024 * 1024,
+                    multipart_chunksize=16 * 1024 * 1024,
+                    max_concurrency=8,
+                ),
             )
 
         try:

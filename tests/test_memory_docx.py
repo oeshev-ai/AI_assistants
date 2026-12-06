@@ -255,3 +255,62 @@ async def test_handle_document_offers_docx_save(
     )
     assert seen["kind"] == "docx"
     assert seen["filename"] == "brief.docx"
+
+
+@pytest.mark.asyncio
+async def test_chat_oversized_document_is_removed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def not_busy(message: object, state: object) -> bool:
+        del message, state
+        return False
+
+    async def allow(user_id: int) -> bool:
+        del user_id
+        return True
+
+    async def boom(*_args: object, **_kwargs: object) -> bytes:
+        raise AssertionError("oversized chat file must not be downloaded")
+
+    monkeypatch.setattr("app.bot.handlers.media.R._reject_if_busy", not_busy)
+    monkeypatch.setattr("app.bot.handlers.media.rate_limiter.check_text_limit", allow)
+    monkeypatch.setattr("app.bot.handlers.media.download_telegram_file", boom)
+
+    class _User:
+        id = 7
+
+    class _Chat:
+        id = 70
+
+    class _Document:
+        mime_type = "application/pdf"
+        file_name = "big.pdf"
+        file_size = 21 * 1024 * 1024
+        file_id = "f-big"
+
+    removed: list[str] = []
+    replies: list[str] = []
+
+    class _Message:
+        document = _Document()
+        bot = object()
+        from_user = _User()
+        chat = _Chat()
+        caption = ""
+        photo = None
+
+        async def answer(self, text: str, **_kwargs: object) -> None:
+            replies.append(text)
+
+        async def delete(self) -> None:
+            removed.append("file")
+
+    await handle_document(
+        _Message(),  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+    )
+    assert removed == ["file"]
+    assert replies and "большой" in replies[0]

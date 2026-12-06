@@ -35,6 +35,16 @@ from app.infra.settings import get_settings
 from app.storage.pending_media import PendingMediaStorage
 
 
+async def _drop_incoming_file(message: Message) -> None:
+    """Большой файл уже лежит в чате: клиент отправил его раньше ответа бота."""
+    try:
+        await message.delete()
+    except TelegramBadRequest as exc:
+        logger.warning("Не удалось убрать файл из чата: %s", exc)
+    except Exception as exc:
+        logger.warning("Не удалось убрать файл из чата: %s", exc)
+
+
 async def on_upload_cancel(
     query: CallbackQuery,
     assistant: AssistAIClient,
@@ -107,6 +117,7 @@ async def handle_audio(
         )
         return
     if audio.file_size and audio.file_size > MAX_MEDIA_SIZE_MB * 1024 * 1024:
+        await _drop_incoming_file(message)
         await R._offer_cloud_upload_for_oversized(
             message, assistant, state, media_kind="audio"
         )
@@ -163,6 +174,7 @@ async def handle_video_file(
         return
     size = getattr(video, "file_size", None)
     if size and size > MAX_MEDIA_SIZE_MB * 1024 * 1024:
+        await _drop_incoming_file(message)
         await R._offer_cloud_upload_for_oversized(
             message, assistant, state, media_kind="video"
         )
@@ -232,6 +244,7 @@ async def handle_photo(
     if photo is None:
         return
     if photo.size > MAX_IMAGE_SIZE_MB * 1024 * 1024:
+        await _drop_incoming_file(message)
         await message.answer(
             f"Файл слишком большой. Максимум — {MAX_IMAGE_SIZE_MB} МБ."
         )
@@ -312,6 +325,7 @@ async def handle_document(
                 document.file_size is not None
                 and document.file_size > MAX_MEDIA_SIZE_MB * 1024 * 1024
             ):
+                await _drop_incoming_file(message)
                 await R._offer_cloud_upload_for_oversized(
                     message,
                     assistant,
@@ -357,6 +371,10 @@ async def handle_document(
         if is_docx_document(docx_mime, docx_name):
             cap = get_settings().memory_file_max_mb * 1024 * 1024
             if document.file_size is not None and document.file_size > cap:
+                await _drop_incoming_file(message)
+                await message.answer(
+                    f"Файл слишком большой. Максимум — {get_settings().memory_file_max_mb} МБ."
+                )
                 return
             try:
                 docx_data = await download_telegram_file(bot, document.file_id)
@@ -387,6 +405,7 @@ async def handle_document(
         and document.file_size is not None
         and document.file_size > MAX_IMAGE_SIZE_MB * 1024 * 1024
     ):
+        await _drop_incoming_file(message)
         await message.answer(
             f"Файл слишком большой. Максимум — {MAX_IMAGE_SIZE_MB} МБ."
         )

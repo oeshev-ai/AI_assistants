@@ -368,6 +368,9 @@ async def on_memory_home(
         await query.answer()
         return
     await query.answer()
+    from app.bot.handlers.memory_files import drop_memory_file_notice
+
+    await drop_memory_file_notice(message, state)
     if not await open_memory(message, state, memory_store, user_id=query.from_user.id):
         await message.answer(_OFF)
 
