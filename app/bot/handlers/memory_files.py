@@ -54,8 +54,7 @@ def _oversize_text() -> str:
 def _download_failed_text() -> str:
     limit = get_settings().memory_file_max_mb
     return (
-        "Не удалось загрузить файл. "
-        f"Telegram отдаёт боту файлы не больше {limit} МБ."
+        f"Не удалось загрузить файл. Telegram отдаёт боту файлы не больше {limit} МБ."
     )
 
 
@@ -90,6 +89,8 @@ async def _drop_sent_file(message: Message) -> None:
         await delete()
     except Exception as exc:
         logger.warning("memory_upload_hide_failed", error=type(exc).__name__)
+
+
 _BAD_NUMBER = "Такого номера в списке нет."
 _NOT_READY = "Файл ещё не готов."
 
