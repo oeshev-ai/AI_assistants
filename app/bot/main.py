@@ -422,13 +422,10 @@ async def _start_background(
         large_upload=is_upload_feature_ready(),
     )
     try:
-        from app.bot.handlers.memory import memory_commands
-
         await bot.set_my_commands(
             [
                 BotCommand(command="settings", description="Настройки персоны"),
                 BotCommand(command="help", description="Что умеет бот"),
-                *memory_commands(),
             ]
         )
         await bot.set_chat_menu_button(menu_button=MenuButtonCommands())

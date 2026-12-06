@@ -41,13 +41,8 @@ _REPLIES = {
 
 
 def memory_commands() -> list[BotCommand]:
-    """В меню команд бота только при включённой памяти."""
-    if not get_settings().memory_enabled:
-        return []
-    return [
-        BotCommand(command="memory", description="Сохранённые факты"),
-        BotCommand(command="remember", description="Запомнить фразу"),
-    ]
+    """Память открывается из /settings; в меню команд слотов нет."""
+    return []
 
 
 def _ready(store: FactStore | None) -> bool:

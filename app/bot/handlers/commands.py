@@ -37,7 +37,12 @@ async def cmd_start(
     assistant_storage: AssistantStorage,
     topic_storage: TopicHistoryStorage,
 ) -> None:
-    """Приветствие, список возможностей и постоянное меню."""
+    """Приветствие, список возможностей и постоянное меню.
+
+    Клавиатуру держит отдельный якорь ``_apply_reply_menu``: welcome уходит в
+    chrome и удалится на следующем сообщении — если кнопки на нём, клиент
+    спрячет «Персоны»/«Темы» (типично после /settings).
+    """
     await R._reset_flow(state)
     menu = await R._menu_for(
         message.chat.id,
@@ -45,17 +50,20 @@ async def cmd_start(
         topic_storage,
         ensure_topic=True,
     )
-    await message.answer(WELCOME, reply_markup=menu)
+    await message.answer(WELCOME)
+    await R._apply_reply_menu(message, menu, state)
 
 
 async def cmd_help(
     message: Message,
+    state: FSMContext,
     assistant_storage: AssistantStorage,
     topic_storage: TopicHistoryStorage,
 ) -> None:
     """Справка. Мастер сбрасывает middleware, тему справка не создаёт."""
     menu = await R._menu_for(message.chat.id, assistant_storage, topic_storage)
-    await message.answer(HELP_TEXT, reply_markup=menu)
+    await message.answer(HELP_TEXT)
+    await R._apply_reply_menu(message, menu, state)
 
 
 async def cmd_cancel(

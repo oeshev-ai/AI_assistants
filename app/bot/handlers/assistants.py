@@ -376,7 +376,8 @@ async def on_asst_del_yes(
     text, markup = screens._settings_hub_view(profile)
     await R._edit_inline(message, text, markup)
     await state.update_data({_SCREEN_SETTINGS: message.message_id})
-    await message.answer(f"Персона «{name}» удалена.", reply_markup=menu)
+    await R._apply_reply_menu(message, menu, state)
+    await message.answer(f"Персона «{name}» удалена.")
 
 
 async def on_asst_new_start(query: CallbackQuery, state: FSMContext) -> None:

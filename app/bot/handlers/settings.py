@@ -23,6 +23,7 @@ from app.bot.constants import (
     CallbackQuery,
     FSMContext,
     Message,
+    TopicHistoryStorage,
     is_speechkit_tts_model,
     resolve_speechkit_role,
     speechkit_roles_for,
@@ -70,11 +71,15 @@ async def on_menu_settings(
     message: Message,
     assistant: AssistAIClient,
     assistant_storage: AssistantStorage,
+    topic_storage: TopicHistoryStorage,
     state: FSMContext,
 ) -> None:
     """``/settings`` — хаб: настройка, создание, каталог."""
     await R._drop_flow(state)
     await R._open_settings(message, assistant, assistant_storage, state)
+    # Sweep перед хендлером мог снести сообщение с клавиатурой (welcome).
+    menu = await R._menu_for(message.chat.id, assistant_storage, topic_storage)
+    await R._apply_reply_menu(message, menu, state)
 
 
 async def on_set_text_menu(
@@ -209,8 +214,13 @@ async def on_settings_persona(
     await state.update_data({_SCREEN_SETTINGS: message.message_id})
 
 
-async def on_settings_close(query: CallbackQuery, state: FSMContext) -> None:
-    """Убирает настройки и открытый список моделей."""
+async def on_settings_close(
+    query: CallbackQuery,
+    state: FSMContext,
+    assistant_storage: AssistantStorage,
+    topic_storage: TopicHistoryStorage,
+) -> None:
+    """Убирает настройки и открытый список моделей, возвращает нижнее меню."""
     message = R._query_message(query)
     if message is None:
         await query.answer()
@@ -218,6 +228,8 @@ async def on_settings_close(query: CallbackQuery, state: FSMContext) -> None:
     await query.answer()
     await R._dismiss_open_picker(message, state)
     await R._close_screen(message, state, _SCREEN_SETTINGS)
+    menu = await R._menu_for(message.chat.id, assistant_storage, topic_storage)
+    await R._apply_reply_menu(message, menu, state)
 
 
 async def on_set_persona_size(

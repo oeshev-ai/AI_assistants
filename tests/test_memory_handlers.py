@@ -117,7 +117,7 @@ def test_memory_button_when_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
         "Назад",
     ]
     assert home.inline_keyboard[3][0].callback_data == "mem:settings"
-    assert [item.command for item in memory_commands()] == ["memory", "remember"]
+    assert memory_commands() == []
 
 
 @pytest.mark.asyncio
