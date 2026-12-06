@@ -71,7 +71,7 @@ DEFAULT_ALLOWED_MIME = (
 # Запас на boundary и заголовки multipart, чтобы Content-Length чуть выше
 # файла на лимите не отвергался заранее.
 _MULTIPART_FRAMING_BYTES = 64 * 1024
-_UPLOAD_CHUNK = 1024 * 1024
+_UPLOAD_CHUNK = 8 * 1024 * 1024
 
 
 async def _copy_until_limit(field: Any, dest: Any, max_bytes: int) -> tuple[int, bool]:
@@ -141,12 +141,6 @@ def _trust_proxy() -> bool:
     from app.infra.settings import get_settings
 
     return get_settings().trust_proxy
-
-
-def _legacy_presign_enabled() -> bool:
-    from app.infra.settings import get_settings
-
-    return get_settings().upload_legacy_presign
 
 
 def _request_is_https(request: web.Request) -> bool:
@@ -349,38 +343,85 @@ def _page_html(upload_id: str, max_mb: int) -> str:
       setStatus('Получаю ссылку для загрузки…');
 
       try {{
-        // Файл идёт на наш домен (same-origin), сервер сам кладёт в S3 —
-        // так не нужен браузерный CORS к storage.yandexcloud.net (Telegram WebView).
-        // Auth: HttpOnly cookie set by /upload redirect (no token in JS/query).
-        setStatus('Загружаю файл…');
-        const form = new FormData();
-        form.append('file', file, file.name);
-        const uploadUrl = '/api/uploads/' + UPLOAD_ID + '/file';
+        // Сначала PUT сразу в бакет. Если браузер режет CORS — тот же файл
+        // уходит на наш домен, и сервер кладёт его в S3 сам.
+        async function postJson(path, body) {{
+          const resp = await fetch(path, {{
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {{'Content-Type': 'application/json'}},
+            body: JSON.stringify(body),
+          }});
+          let payload = {{}};
+          try {{ payload = await resp.json(); }} catch (_e) {{}}
+          if (!resp.ok) {{
+            throw new Error(payload.error || ('Ошибка загрузки (' + resp.status + ')'));
+          }}
+          return payload;
+        }}
 
-        await new Promise((resolve, reject) => {{
-          const xhr = new XMLHttpRequest();
-          xhr.open('POST', uploadUrl);
-          xhr.withCredentials = true;
-          xhr.timeout = 60 * 60 * 1000;
-          xhr.upload.onprogress = (e) => {{
-            if (e.lengthComputable) fill.style.width = Math.round(e.loaded / e.total * 100) + '%';
-          }};
-          xhr.onload = () => {{
-            let payload = null;
-            try {{ payload = JSON.parse(xhr.responseText || '{{}}'); }} catch (_e) {{}}
-            if (xhr.status >= 200 && xhr.status < 300) resolve(payload);
-            else if (xhr.status === 413) {{
-              reject(new Error((payload && payload.error) || 'Файл слишком большой'));
-            }} else {{
-              reject(new Error((payload && payload.error) || ('Ошибка загрузки (' + xhr.status + ')')));
-            }}
-          }};
-          xhr.ontimeout = () => reject(new Error('Таймаут загрузки. Проверьте proxy_read_timeout в nginx.'));
-          xhr.onerror = () => reject(new Error(
-            'Обрыв соединения с сервером.'
-          ));
-          xhr.send(form);
+        function postViaBot() {{
+          setStatus('Загружаю файл через сервер…');
+          const form = new FormData();
+          form.append('file', file, file.name);
+          return new Promise((resolve, reject) => {{
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', '/api/uploads/' + UPLOAD_ID + '/file');
+            xhr.withCredentials = true;
+            xhr.timeout = 60 * 60 * 1000;
+            xhr.upload.onprogress = (e) => {{
+              if (e.lengthComputable) fill.style.width = Math.round(e.loaded / e.total * 100) + '%';
+            }};
+            xhr.onload = () => {{
+              let payload = null;
+              try {{ payload = JSON.parse(xhr.responseText || '{{}}'); }} catch (_e) {{}}
+              if (xhr.status >= 200 && xhr.status < 300) resolve(payload);
+              else if (xhr.status === 413) {{
+                reject(new Error((payload && payload.error) || 'Файл слишком большой'));
+              }} else {{
+                reject(new Error((payload && payload.error) || ('Ошибка загрузки (' + xhr.status + ')')));
+              }}
+            }};
+            xhr.ontimeout = () => reject(new Error('Таймаут загрузки. Проверьте proxy_read_timeout в nginx.'));
+            xhr.onerror = () => reject(new Error('Обрыв соединения с сервером.'));
+            xhr.send(form);
+          }});
+        }}
+
+        setStatus('Получаю ссылку для загрузки…');
+        const signed = await postJson('/api/uploads/' + UPLOAD_ID + '/presign', {{
+          fileName: file.name,
+          fileType: file.type || 'application/octet-stream',
+          fileSize: file.size,
         }});
+        setStatus('Загружаю файл в облако…');
+        try {{
+          await new Promise((resolve, reject) => {{
+            const xhr = new XMLHttpRequest();
+            xhr.open('PUT', signed.signedUrl);
+            xhr.timeout = 60 * 60 * 1000;
+            xhr.setRequestHeader('Content-Type', signed.contentType);
+            xhr.upload.onprogress = (e) => {{
+              if (e.lengthComputable) fill.style.width = Math.round(e.loaded / e.total * 100) + '%';
+            }};
+            xhr.onload = () => {{
+              if (xhr.status >= 200 && xhr.status < 300) resolve();
+              else reject(new Error('Облако отклонило файл (' + xhr.status + ')'));
+            }};
+            xhr.ontimeout = () => reject(new Error('Таймаут загрузки'));
+            xhr.onerror = () => reject(Object.assign(new Error('cors'), {{cors: true}}));
+            xhr.send(file);
+          }});
+          setStatus('Проверяю файл…');
+          await postJson('/api/uploads/' + UPLOAD_ID + '/complete', {{
+            objectKey: signed.objectKey,
+            fileName: file.name,
+            fileType: signed.contentType,
+          }});
+        }} catch (directErr) {{
+          if (!directErr.cors) throw directErr;
+          await postViaBot();
+        }}
 
         fill.style.width = '100%';
         setStatus('Готово. Можно вернуться в Telegram — бот начал обработку.', 'ok');
@@ -787,11 +828,9 @@ def setup_upload_routes(
 
     app.router.add_get("/upload/{upload_id}", page)
     app.router.add_post("/api/uploads/{upload_id}/file", upload_file)
-    if _legacy_presign_enabled():
-        app.router.add_post("/api/uploads/{upload_id}/presign", presign)
-        app.router.add_post("/api/uploads/{upload_id}/complete", complete)
-        logger.info("upload_legacy_presign_enabled")
-    logger.info("upload_routes_registered", legacy_presign=_legacy_presign_enabled())
+    app.router.add_post("/api/uploads/{upload_id}/presign", presign)
+    app.router.add_post("/api/uploads/{upload_id}/complete", complete)
+    logger.info("upload_routes_registered")
 
 
 def _guess_mime(filename: str) -> str:

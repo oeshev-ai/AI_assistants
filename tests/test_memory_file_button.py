@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from app.bot.handlers.memory_files import accept_memory_photos
+from app.bot.handlers.memory_files import accept_memory_photos, accept_memory_upload
 from app.bot.states import MemoryFileSG
 from app.memory.file_storage import FakeFileStorage, NewMemoryFile, bind_file_store
 from app.memory.save_flow import accept_save
@@ -318,3 +318,69 @@ async def test_saved_photo_stops_waiting_for_a_file(
     assert await state.get_state() is None
     assert opened == [1]
     assert sent == ["Сохранено: 1 фрагментов"]
+
+
+@pytest.mark.asyncio
+async def test_oversized_file_explains_and_leaves_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MEMORY_ENABLED", "1")
+    state = memory_state(70, 1)
+    await state.set_state(MemoryFileSG.upload)
+    opened: list[int] = []
+
+    async def files_screen(*_args: object, **_kwargs: object) -> None:
+        opened.append(1)
+
+    async def boom(*_args: object, **_kwargs: object) -> bytes:
+        raise AssertionError("oversized file must not be downloaded")
+
+    monkeypatch.setattr("app.bot.handlers.memory_files.open_files", files_screen)
+    monkeypatch.setattr("app.bot.constants.download_telegram_file", boom)
+    removed: list[int] = []
+
+    message = Message(
+        message_id=8,
+        chat=Chat(id=70),
+        from_user=User(id=1),
+        document=File(
+            "big",
+            file_name="notes.pdf",
+            mime_type="application/pdf",
+            file_size=21 * 1024 * 1024,
+        ),
+        bot=object(),
+    )
+
+    async def delete() -> None:
+        removed.append(message.message_id)
+
+    message.delete = delete  # type: ignore[attr-defined]
+    await accept_memory_upload(
+        message,
+        state,
+        None,
+        object(),
+        FakeFileStorage(dim=3),
+    )
+    assert await state.get_state() is None
+    assert opened == [1]
+    assert message.sent
+    assert "20 МБ" in message.sent[0]
+    assert "больше" in message.sent[0].lower()
+    assert removed == [message.message_id]
+    assert (await state.get_data())["memory_file_notice"] == 1
+
+    deleted: list[int] = []
+
+    class _Bot:
+        async def delete_message(self, *, chat_id: int, message_id: int) -> None:
+            del chat_id
+            deleted.append(message_id)
+
+    from app.bot.handlers.memory_files import drop_memory_file_notice
+
+    message.bot = _Bot()  # type: ignore[assignment]
+    await drop_memory_file_notice(message, state)
+    assert deleted == [1]
+    assert "memory_file_notice" not in await state.get_data()

@@ -31,11 +31,66 @@ from app.storage.s3_storage import S3Storage
 _DB = "Не удалось изменить память. Попробуйте позже."
 _ADD_PROMPT = "Пришлите PDF, DOCX, текст или изображение. Сохраню его в память."
 _FILE_CANCEL = "mem:file:cancel"
+_FILE_NOTICE = "memory_file_notice"
 _FACTS_CANCEL = "mem:facts:cancel"
 _ASK_NUMBER = "Напишите номер файла из списка."
 _BAD_FILE = (
     "Такой файл в память не сохраняю. Пришлите PDF, DOCX, текст или изображение."
 )
+
+
+def _memory_byte_limit() -> int:
+    return get_settings().memory_file_max_mb * 1024 * 1024
+
+
+def _oversize_text() -> str:
+    limit = get_settings().memory_file_max_mb
+    return (
+        f"Файл больше {limit} МБ. "
+        f"В память можно сохранить не больше {limit} МБ — это потолок загрузки Telegram."
+    )
+
+
+def _download_failed_text() -> str:
+    limit = get_settings().memory_file_max_mb
+    return (
+        f"Не удалось загрузить файл. Telegram отдаёт боту файлы не больше {limit} МБ."
+    )
+
+
+async def _keep_file_notice(state: FSMContext, sent: object) -> None:
+    notice_id = getattr(sent, "message_id", None)
+    if isinstance(notice_id, int):
+        await state.update_data({_FILE_NOTICE: notice_id})
+
+
+async def drop_memory_file_notice(message: Message, state: FSMContext) -> None:
+    """Убирает пояснение про лимит, когда пользователь выходит из «Файлы»."""
+    data = await state.get_data()
+    notice_id = data.get(_FILE_NOTICE)
+    if not isinstance(notice_id, int):
+        return
+    bot = message.bot
+    if bot is not None:
+        try:
+            await bot.delete_message(chat_id=message.chat.id, message_id=notice_id)
+        except Exception as exc:
+            logger.warning("memory_file_notice_hide_failed", error=type(exc).__name__)
+    data.pop(_FILE_NOTICE, None)
+    await state.set_data(data)
+
+
+async def _drop_sent_file(message: Message) -> None:
+    """Сообщение с файлом уже в чате: клиент загрузил его раньше, чем бот ответил."""
+    delete = getattr(message, "delete", None)
+    if delete is None:
+        return
+    try:
+        await delete()
+    except Exception as exc:
+        logger.warning("memory_upload_hide_failed", error=type(exc).__name__)
+
+
 _BAD_NUMBER = "Такого номера в списке нет."
 _NOT_READY = "Файл ещё не готов."
 
@@ -421,10 +476,17 @@ async def accept_memory_upload(
     if document is None or bot is None or memory_files is None:
         await message.answer(_BAD_FILE)
         return
+    await _drop_sent_file(message)
+    size = getattr(document, "file_size", None)
+    if isinstance(size, int) and size > _memory_byte_limit():
+        await _keep_file_notice(state, await message.answer(_oversize_text()))
+        await _leave_file_step(message, state, memory_files)
+        return
     try:
         data = await download_telegram_file(bot, document.file_id)
     except VisionError:
-        await message.answer("Не удалось загрузить файл")
+        await _keep_file_notice(state, await message.answer(_download_failed_text()))
+        await _leave_file_step(message, state, memory_files)
         return
     filename = document.file_name or "document"
     mime = document.mime_type or ""
@@ -468,12 +530,18 @@ async def accept_memory_photos(
     if photo is None or bot is None or memory_files is None:
         await message.answer(_BAD_FILE)
         return
+    await _drop_sent_file(message)
+    if photo.size > _memory_byte_limit():
+        await _keep_file_notice(state, await message.answer(_oversize_text()))
+        await _leave_file_step(message, state, memory_files)
+        return
     finished = False
     try:
         data = await download_telegram_file(bot, photo.file_id)
     except VisionError:
-        await message.answer("Не удалось загрузить файл")
-        data = b""
+        await _keep_file_notice(state, await message.answer(_download_failed_text()))
+        await _leave_file_step(message, state, memory_files)
+        return
     if data:
         await _commit_memory_bytes(
             message,
