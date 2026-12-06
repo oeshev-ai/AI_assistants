@@ -435,11 +435,12 @@ def _arq_enqueue_failed(task: str) -> Exception:
 
     note_arq_enqueue_failed(task)
     logger.error("arq_enqueue_failed_closed", task=task)
-    kind = (
-        "аудио"
-        if "speech" in task or "transcribe" in task or "stt" in task
-        else "изображений"
-    )
+    if "speech" in task or "transcribe" in task or "stt" in task:
+        kind = "аудио"
+    elif "ingest_file" in task or "file_facts" in task:
+        kind = "памяти"
+    else:
+        kind = "изображений"
     return AssistAIError(
         f"Очередь обработки {kind} недоступна. Попробуйте позже.",
         error_code="SERVICE_UNAVAILABLE",

@@ -20,6 +20,9 @@ from dotenv import load_dotenv
 
 logger = structlog.get_logger("settings")
 
+# Потолок Bot API getFile. Крупнее файл бот не скачивает.
+_TELEGRAM_GET_FILE_MAX_MB = 20
+
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -740,8 +743,17 @@ class Settings:
 
     @property
     def memory_file_max_mb(self) -> int:
-        # getFile у Telegram около 20 МБ. Выше — кнопку сохранения не ставим.
-        return _int_between("MEMORY_FILE_MAX_MB", 20, 1, 200)
+        # getFile у Telegram около 20 МБ. Больше бот не скачает, поэтому
+        # кнопка сохранения не должна обещать файл крупнее этого потолка.
+        configured = _int_between("MEMORY_FILE_MAX_MB", 20, 1, 200)
+        if configured <= _TELEGRAM_GET_FILE_MAX_MB:
+            return configured
+        logger.warning(
+            "memory_file_max_mb_clamped",
+            configured=configured,
+            limit=_TELEGRAM_GET_FILE_MAX_MB,
+        )
+        return _TELEGRAM_GET_FILE_MAX_MB
 
     @property
     def memory_files_limit(self) -> int:

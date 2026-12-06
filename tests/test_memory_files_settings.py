@@ -34,6 +34,24 @@ def test_file_memory_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.memory_search_max_tokens == 3000
 
 
+def test_file_max_mb_clamped_to_telegram_get_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import structlog
+
+    from app.infra.settings import get_settings
+
+    monkeypatch.setenv("MEMORY_FILE_MAX_MB", "50")
+    with structlog.testing.capture_logs() as logs:
+        assert get_settings().memory_file_max_mb == 20
+    assert any(
+        item.get("event") == "memory_file_max_mb_clamped"
+        and item.get("configured") == 50
+        and item.get("limit") == 20
+        for item in logs
+    )
+
+
 @pytest.mark.parametrize(
     ("name", "raw", "attr"),
     [
