@@ -656,6 +656,7 @@ class ChatRuntimeMixin(ProviderTransportMixin):
         """
         if not messages:
             raise ValueError("Список messages не может быть пустым.")
+        await self._attach_memory_block(messages)
 
         catalog_model = self._catalog_chat_model(model)
         tools = self.get_tools_schema()
@@ -1088,3 +1089,51 @@ class ChatRuntimeMixin(ProviderTransportMixin):
             raise AssistAIError("ProxyAPI вернул некорректное сообщение модели.")
         finish_reason = choice.get("finish_reason")
         return message, finish_reason if isinstance(finish_reason, str) else ""
+
+    async def _attach_memory_block(self, messages: list[dict[str, Any]]) -> None:
+        """Дописывает факты в системный промпт этого запроса. В Redis блок не пишется.
+
+        Выключенная память и сбой базы не меняют сообщения. Повторный вызов
+        на том же списке блок не дублирует.
+        """
+        from app.infra.settings import get_settings
+
+        if not get_settings().memory_enabled:
+            return
+        from app.memory.retrieve import load_memory_block
+
+        query = _last_user_text(messages)
+        if not query:
+            return
+        block = await load_memory_block(self, query)  # type: ignore[arg-type]
+        if not block:
+            return
+        for item in messages:
+            if item.get("role") != "system":
+                continue
+            content = item.get("content")
+            if not isinstance(content, str):
+                return
+            if "Известные факты о пользователе" in content:
+                return
+            item["content"] = f"{content}\n\n{block}"
+            return
+        messages.insert(0, {"role": "system", "content": block})
+
+
+def _last_user_text(messages: list[dict[str, Any]]) -> str:
+    for item in reversed(messages):
+        if item.get("role") != "user":
+            continue
+        content = item.get("content")
+        if isinstance(content, str):
+            return content.strip()
+        if isinstance(content, list):
+            parts: list[str] = []
+            for piece in content:
+                if isinstance(piece, dict) and piece.get("type") == "text":
+                    text = piece.get("text")
+                    if isinstance(text, str) and text.strip():
+                        parts.append(text.strip())
+            return "\n".join(parts)
+    return ""

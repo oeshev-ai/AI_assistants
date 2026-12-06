@@ -218,6 +218,7 @@ _SCREEN_TOPICS = "screen_topics"
 _SCREEN_SETTINGS = "screen_settings"
 _SCREEN_PICKER = "screen_picker"
 _SCREEN_PRESETS = "screen_presets"
+_SCREEN_MEMORY = "screen_memory"
 _MENU_ANCHOR = "menu_anchor"
 _CHROME = "chrome_ids"
 _CHROME_BUCKET: ContextVar[list[int] | None] = ContextVar("chrome_bucket", default=None)
@@ -228,6 +229,7 @@ _SCREEN_KEYS = (
     _SCREEN_SETTINGS,
     _SCREEN_PICKER,
     _SCREEN_PRESETS,
+    _SCREEN_MEMORY,
 )
 _VOICE_MODE_LABELS: dict[str, str] = {
     "off": "выкл",
@@ -244,8 +246,10 @@ MSG_PROFILE = "⚠️ Не удалось прочитать профиль ас
 
 from app.bot.states import (
     EditAssistantSG,
+    MemoryFileSG,
     NewAssistantSG,
     NewTopicSG,
+    RememberSG,
     RenameTopicSG,
 )
 

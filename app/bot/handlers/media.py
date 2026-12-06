@@ -31,6 +31,7 @@ from app.bot.constants import (
     rate_limiter,
 )
 from app.bot.handlers.photo import PhotoTurn, deliver_album, incoming_from_message
+from app.infra.settings import get_settings
 from app.storage.pending_media import PendingMediaStorage
 
 
@@ -203,12 +204,27 @@ async def handle_photo(
     assistant_storage: AssistantStorage,
     state: FSMContext,
     pending_media: PendingMediaStorage,
+    s3_storage: object | None = None,
+    memory_files: object | None = None,
 ) -> None:
     """Кладёт фото в буфер альбома. Разбор намерения — после паузы или сразу.
 
     Text rate limit is consumed once in ``route_album`` on flush, not per photo.
     """
     if not message.photo:
+        return
+    from app.bot.states import MemoryFileSG
+
+    if state is not None and await state.get_state() == MemoryFileSG.upload.state:
+        from app.bot.handlers.memory_files import accept_memory_photos
+
+        await accept_memory_photos(
+            message,
+            state,
+            assistant,
+            s3_storage,
+            memory_files,  # type: ignore[arg-type]
+        )
         return
     if await R._reject_if_busy(message, state):
         return
@@ -252,8 +268,23 @@ async def handle_document(
     topic_storage: TopicHistoryStorage,
     assistant_storage: AssistantStorage,
     state: FSMContext,
+    s3_storage: object | None = None,
+    memory_files: object | None = None,
 ) -> None:
     """Документ: картинка/PDF через Vision; аудио/видео — в media pipeline персоны."""
+    from app.bot.states import MemoryFileSG
+
+    if state is not None and await state.get_state() == MemoryFileSG.upload.state:
+        from app.bot.handlers.memory_files import accept_memory_upload
+
+        await accept_memory_upload(
+            message,
+            state,
+            assistant,
+            s3_storage,
+            memory_files,  # type: ignore[arg-type]
+        )
+        return
     if await R._reject_if_busy(message, state):
         return
     user_id = message.from_user.id if message.from_user else message.chat.id
@@ -317,6 +348,35 @@ async def handle_document(
             )
             return
 
+    if document is not None and get_settings().memory_enabled:
+        from app.memory.parse import is_docx_document
+        from app.memory.save_offer import offer_file_message
+
+        docx_name = document.file_name or "document.docx"
+        docx_mime = (document.mime_type or "").strip()
+        if is_docx_document(docx_mime, docx_name):
+            cap = get_settings().memory_file_max_mb * 1024 * 1024
+            if document.file_size is not None and document.file_size > cap:
+                return
+            try:
+                docx_data = await download_telegram_file(bot, document.file_id)
+            except VisionError as exc:
+                await message.answer(exc.message)
+                return
+            saved = await offer_file_message(
+                message.answer,
+                user_id=user_id,
+                chat_id=message.chat.id,
+                filename=docx_name,
+                mime=docx_mime
+                or "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                kind="docx",
+                data=docx_data,
+            )
+            if not saved:
+                await message.answer("Сохранить этот файл в память не получилось.")
+            return
+
     extracted = extract_image_from_message(message)
     if isinstance(extracted, str):
         await message.answer(extracted)
@@ -331,7 +391,32 @@ async def handle_document(
             f"Файл слишком большой. Максимум — {MAX_IMAGE_SIZE_MB} МБ."
         )
         return
+    if document is not None and get_settings().memory_enabled:
+        from app.memory.parse import is_text_document
+        from app.memory.save_offer import offer_file_message
+
+        text_name = document.file_name or "notes.txt"
+        text_mime = (document.mime_type or "").strip()
+        if is_text_document(text_mime, text_name):
+            try:
+                text_data = await download_telegram_file(bot, document.file_id)
+            except VisionError as exc:
+                await message.answer(exc.message)
+                return
+            saved = await offer_file_message(
+                message.answer,
+                user_id=user_id,
+                chat_id=message.chat.id,
+                filename=text_name,
+                mime=text_mime or "text/plain",
+                kind="text",
+                data=text_data,
+            )
+            if not saved:
+                await message.answer("Сохранить этот файл в память не получилось.")
+            return
     user_media: list[UserMedia] | None = None
+    pdf_bytes: bytes | None = None
     try:
         data = await download_telegram_file(bot, file_id)
         ensure_within_size_limit(data, label="Файл")
@@ -346,6 +431,7 @@ async def handle_document(
                 )
                 return
             pages = await asyncio.to_thread(process_pdf, data)
+            pdf_bytes = data
             logger.info(
                 "PDF, chat_id=%s name=%s size=%s pages=%s",
                 message.chat.id,
@@ -393,3 +479,13 @@ async def handle_document(
         status_text=status_text,
         user_media=user_media,
     )
+    if pdf_bytes is not None:
+        from app.memory.save_offer import offer_pdf_memory
+
+        await offer_pdf_memory(
+            message.answer,
+            user_id=user_id,
+            chat_id=message.chat.id,
+            filename=file_name or "document.pdf",
+            data=pdf_bytes,
+        )

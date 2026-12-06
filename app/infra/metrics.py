@@ -39,6 +39,188 @@ def note_provider_fallback(source: str, target: str, reason: str) -> None:
     PROVIDER_FALLBACK.labels(**{"from": source, "to": target, "reason": reason}).inc()
 
 
+MEMORY_EMBED = Counter(
+    "memory_embed_total",
+    "Embedding requests for long-term memory",
+    ["result"],
+)
+
+
+def note_memory_embed(result: str) -> None:
+    """``memory_embed_total{result=ok|error}``. Текст запроса в метрику не входит."""
+    MEMORY_EMBED.labels(result=result).inc()
+
+
+MEMORY_EXTRACT = Counter(
+    "memory_extract_total",
+    "Fact extraction outcomes",
+    ["result"],
+)
+
+
+def note_memory_extract(result: str) -> None:
+    """``memory_extract_total{result}``. Текст факта в метрику не входит."""
+    MEMORY_EXTRACT.labels(result=result).inc()
+
+
+MEMORY_RETRIEVAL_SECONDS = Histogram(
+    "memory_retrieval_seconds",
+    "Time to build the memory block for one turn",
+    buckets=(0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0),
+)
+
+MEMORY_INJECTED_FACTS = Histogram(
+    "memory_injected_facts",
+    "How many facts were placed into the system prompt",
+    buckets=(1, 2, 4, 8, 16),
+)
+
+
+def observe_memory_retrieval(seconds: float, injected: int) -> None:
+    """Длительность подбора и число фактов в промпте. Тексты не пишутся."""
+    MEMORY_RETRIEVAL_SECONDS.observe(max(0.0, seconds))
+    MEMORY_INJECTED_FACTS.observe(max(0, injected))
+
+
+MEMORY_FACTS_ACTIVE = Gauge(
+    "memory_facts_active",
+    "Active facts in Postgres, all users",
+)
+
+
+def set_memory_facts_active(count: int) -> None:
+    """Сколько активных фактов лежит в базе. Текст фактов в метрику не входит."""
+    MEMORY_FACTS_ACTIVE.set(max(0, count))
+
+
+MEMORY_INGEST = Counter(
+    "memory_ingest_total",
+    "File ingest outcomes. rejected is before the worker, failed is inside it.",
+    ["status"],
+)
+
+MEMORY_FILES_ACTIVE = Gauge(
+    "memory_files_active",
+    "Ready memory files in Postgres, all users",
+)
+
+MEMORY_CHUNKS_ACTIVE = Gauge(
+    "memory_chunks_active",
+    "Memory file chunks in Postgres, all users",
+)
+
+MEMORY_SEARCH = Counter(
+    "memory_search_total",
+    "search_memory outcomes. error still lets the chat continue.",
+    ["result"],
+)
+
+MEMORY_SEARCH_SECONDS = Histogram(
+    "memory_search_seconds",
+    "Hybrid file search duration",
+    buckets=(0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 15.0),
+)
+
+MEMORY_INGEST_SECONDS = Histogram(
+    "memory_ingest_seconds",
+    "File ingest duration, including failed attempts",
+    buckets=(0.1, 0.5, 1.0, 2.5, 5.0, 15.0, 30.0, 60.0, 120.0),
+)
+
+
+def note_memory_ingest(status: str) -> None:
+    """``ready``, ``failed`` или ``rejected``. Содержимое файла не пишется."""
+    if status not in {"ready", "failed", "rejected"}:
+        status = "failed"
+    MEMORY_INGEST.labels(status=status).inc()
+
+
+def set_memory_files_active(count: int) -> None:
+    MEMORY_FILES_ACTIVE.set(max(0, count))
+
+
+def set_memory_chunks_active(count: int) -> None:
+    MEMORY_CHUNKS_ACTIVE.set(max(0, count))
+
+
+def note_memory_search(result: str) -> None:
+    if result not in {"hit", "empty", "error"}:
+        result = "error"
+    MEMORY_SEARCH.labels(result=result).inc()
+
+
+def observe_memory_search(seconds: float) -> None:
+    MEMORY_SEARCH_SECONDS.observe(max(0.0, seconds))
+
+
+def observe_memory_ingest(seconds: float) -> None:
+    MEMORY_INGEST_SECONDS.observe(max(0.0, seconds))
+
+
+MEMORY_VISION = Counter(
+    "memory_vision_total",
+    "Vision captions for photos and scans. rejected is before the worker.",
+    ["result"],
+)
+
+MEMORY_RERANK = Counter(
+    "memory_rerank_total",
+    "File-search rerank. fallback keeps the RRF order.",
+    ["result"],
+)
+
+MEMORY_CLEANUP = Counter(
+    "memory_cleanup_total",
+    "Scheduled memory cleanup deletions. Explicit facts and ready files are excluded.",
+    ["kind"],
+)
+
+MEMORY_FILE_FACTS = Counter(
+    "memory_file_facts_total",
+    "Facts taken from a saved file. limited stops the run, invalid drops one window.",
+    ["result"],
+)
+
+MEMORY_FILE_FACTS_JOBS = Counter(
+    "memory_file_facts_jobs_total",
+    "File fact extraction jobs. skipped is a quiet no-op.",
+    ["status"],
+)
+
+
+def note_memory_file_facts(result: str) -> None:
+    """``added``, ``skipped``, ``limited`` или ``invalid``. Текст факта не пишется."""
+    if result not in {"added", "skipped", "limited", "invalid"}:
+        result = "invalid"
+    MEMORY_FILE_FACTS.labels(result=result).inc()
+
+
+def note_memory_file_facts_job(status: str) -> None:
+    if status not in {"done", "failed", "skipped"}:
+        status = "failed"
+    MEMORY_FILE_FACTS_JOBS.labels(status=status).inc()
+
+
+def note_memory_vision(result: str) -> None:
+    if result not in {"ready", "failed", "rejected"}:
+        result = "failed"
+    MEMORY_VISION.labels(result=result).inc()
+
+
+def note_memory_rerank(result: str) -> None:
+    if result not in {"ok", "fallback", "error"}:
+        result = "error"
+    MEMORY_RERANK.labels(result=result).inc()
+
+
+def note_memory_cleanup(kind: str, count: int) -> None:
+    if kind not in {"fact_decay", "superseded", "failed_file", "orphan_s3"}:
+        return
+    if count <= 0:
+        return
+    MEMORY_CLEANUP.labels(kind=kind).inc(count)
+
+
 LATENCY = Histogram(
     "api_latency_seconds",
     "API request latency in seconds",

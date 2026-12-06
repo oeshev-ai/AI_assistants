@@ -75,9 +75,24 @@ jobs:
               exit 1
             fi
             image='${{ steps.image.outputs.name }}:${{ github.event.workflow_run.head_sha }}'
+            # Память — как воркер: профиль, если контейнер уже жив или флаг в .env.
+            memory_on=0
+            if grep -Eq '^[[:space:]]*MEMORY_ENABLED=(1|true|yes|on)[[:space:]]*$' .env; then
+              memory_on=1
+            fi
+            for id in $(docker compose --profile memory ps -aq postgres); do
+              state="$(docker inspect -f '{{.State.Status}}' "$id")"
+              case "$state" in
+                running|restarting) memory_on=1 ;;
+              esac
+            done
             # Тег только в окружении этой команды. .env меняется после pull:
             # оборванная загрузка оставляет прежний образ.
-            APP_IMAGE="$image" docker compose --profile arq pull
+            if [ "$memory_on" -eq 1 ]; then
+              APP_IMAGE="$image" docker compose --profile arq --profile memory pull
+            else
+              APP_IMAGE="$image" docker compose --profile arq pull
+            fi
             if grep -q '^APP_IMAGE=' .env; then
               sed -i "s|^APP_IMAGE=.*|APP_IMAGE=${image}|" .env
             else
@@ -90,8 +105,12 @@ jobs:
                 running|restarting) update_worker=1 ;;
               esac
             done
-            if [ "$update_worker" -eq 1 ]; then
+            if [ "$update_worker" -eq 1 ] && [ "$memory_on" -eq 1 ]; then
+              docker compose --profile arq --profile memory up -d
+            elif [ "$update_worker" -eq 1 ]; then
               docker compose --profile arq up -d
+            elif [ "$memory_on" -eq 1 ]; then
+              docker compose --profile memory up -d
             else
               docker compose up -d
             fi

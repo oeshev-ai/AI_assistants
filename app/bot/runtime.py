@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from aiogram.exceptions import TelegramRetryAfter
+from aiogram.types import InaccessibleMessage
 from pydantic import ValidationError
 
 import app.bot.screens as screens
@@ -1837,6 +1838,9 @@ async def _process_user_message_locked(
                 images=len(images),
                 outbound=len(outbound),
             )
+            from app.memory.extract_jobs import schedule_turn_extract
+
+            schedule_turn_extract(assistant, user_id, history_copy, answer)
             if answer and M._should_send_voice_reply(profile, input_kind):
                 await _send_voice_reply(message, assistant, profile, answer)
         except (AssistAIError, httpx.TimeoutException) as exc:
@@ -2606,6 +2610,9 @@ async def _process_vision_message_locked(
                 len(answer),
                 len(images),
             )
+            from app.memory.extract_jobs import schedule_turn_extract
+
+            schedule_turn_extract(assistant, user_id, history_copy, answer)
             if answer and M._should_send_voice_reply(profile, "text"):
                 await _send_voice_reply(message, assistant, profile, answer)
         except (AssistAIError, httpx.TimeoutException) as exc:
@@ -2894,8 +2901,12 @@ async def _return_to_settings(
 
 def _query_message(query: CallbackQuery) -> Message | None:
     """Сообщение кнопки. Служебные callback без сообщения пропускаются."""
-    message = query.message
+    message = getattr(query, "message", None)
+    if message is None or isinstance(message, InaccessibleMessage):
+        return None
     if isinstance(message, Message):
+        return message
+    if getattr(message, "chat", None) is not None and hasattr(message, "answer"):
         return message
     return None
 
@@ -3115,7 +3126,14 @@ class _CleanChat(BaseMiddleware):
         try:
             if isinstance(event, Message) and isinstance(state, FSMContext):
                 current = await state.get_state()
-                if current is not None and (event.photo or event.document):
+                from app.bot.states import MemoryFileSG
+
+                waiting_file = current == MemoryFileSG.upload.state
+                if (
+                    current is not None
+                    and not waiting_file
+                    and (event.photo or event.document)
+                ):
                     keep = _KEEP_OUTGOING.set(True)
                     try:
                         await event.answer(

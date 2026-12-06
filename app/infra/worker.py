@@ -116,6 +116,11 @@ async def startup(ctx: dict[str, Any]) -> None:
 
     _warn_polza_user_hash_secret()
     ctx["assistant"] = AssistAIClient(AssistAIConfig.from_env())
+    from app.memory.file_storage import open_worker_memory
+    from app.storage.s3_storage import get_storage
+
+    ctx["memory_files"], ctx["memory_facts"] = await open_worker_memory()
+    ctx["s3"] = get_storage()
     cost_tracker.require_llm_budgets_configured()
     redis_url = get_settings().redis_url
     billing_redis = await attach_worker_billing_redis(redis_url)
@@ -130,6 +135,10 @@ async def shutdown(ctx: dict[str, Any]) -> None:
     billing_redis = ctx.get("billing_redis")
     if billing_redis is not None:
         await billing_redis.aclose()
+    memory_files = ctx.get("memory_files")
+    close_files = getattr(memory_files, "close", None)
+    if callable(close_files):
+        await close_files()
     logger.info("worker_stopped")
 
 
@@ -300,10 +309,24 @@ async def transcribe_audio_task(
 
 
 def _worker_settings_class() -> type:
-    from arq import func
+    from arq import cron, func
+
+    from app.memory.file_facts import extract_file_facts_task
+    from app.memory.ingest import ingest_file_task
 
     _prepare_worker_process()
     require_valid_settings()
+    scheduled: list[object] = []
+    if get_settings().memory_enabled:
+        from app.memory.cleanup import memory_cleanup_task
+
+        scheduled.append(
+            cron(
+                memory_cleanup_task,
+                hour=get_settings().memory_cleanup_cron_hour,
+                minute=0,
+            )
+        )
 
     class WorkerSettings:
         """Settings consumed by ``arq worker.WorkerSettings``."""
@@ -315,6 +338,8 @@ def _worker_settings_class() -> type:
             func(edit_image_task, keep_result=180),
             synthesize_speech_task,
             transcribe_audio_task,
+            ingest_file_task,
+            extract_file_facts_task,
         ]
         on_startup = startup
         on_shutdown = shutdown
@@ -323,6 +348,7 @@ def _worker_settings_class() -> type:
         # Одна попытка: повтор после падения создал бы вторую платную задачу.
         max_tries = 1
         job_timeout = get_settings().arq_job_timeout
+        cron_jobs = scheduled
         # Дефолт arq — час. TTS и STT читаются сразу, в Redis им не место.
         # Картинки переопределяют срок в ``functions``: цикл доставки забирает
         # URL или base64.
