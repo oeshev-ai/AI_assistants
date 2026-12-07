@@ -791,6 +791,13 @@ def _network_error(
     return AssistAIError(messages["NETWORK_ERROR"], error_code="NETWORK_ERROR")
 
 
+def _http_timeout(timeout: httpx.Timeout | None) -> httpx.Timeout | Any:
+    """Не передавать ``None``: httpx воспринимает его как «ждать бесконечно»."""
+    if timeout is None:
+        return httpx.USE_CLIENT_DEFAULT
+    return timeout
+
+
 def _capped_timeout(base: httpx.Timeout | None, remaining: float) -> httpx.Timeout:
     """HTTP timeout that never exceeds the poll wall-clock budget."""
     budget = max(0.05, remaining)
@@ -949,7 +956,7 @@ async def generate(
         prompt_chars=len(prompt),
     )
     try:
-        response = await client.post(url, json=body, timeout=timeout)
+        response = await client.post(url, json=body, timeout=_http_timeout(timeout))
     except httpx.RequestError as exc:
         # Без id статус не проверить; idempotency у Polza нет — create не ретраим.
         raise _network_error(exc, "create") from exc
@@ -1108,7 +1115,7 @@ async def generate_video(
         images=len(images or []),
     )
     try:
-        response = await client.post(url, json=body, timeout=timeout)
+        response = await client.post(url, json=body, timeout=_http_timeout(timeout))
     except httpx.RequestError as exc:
         raise _network_error(exc, "video_create", medium="video") from exc
     _raise_for_response(response, provider.id, medium="video")
