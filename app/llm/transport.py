@@ -521,9 +521,12 @@ class ProviderTransportMixin:
         label = _provider_label(target)
         url = f"{_request_base(target, path)}/{path.lstrip('/')}"
         logger.info("proxy_api_post", url=url, path=path, provider=target.id)
+        # Явный timeout=None в httpx отключает лимит клиента: оборванный
+        # Polza тогда держит замок чата и «печатает», пока процесс жив.
+        request_timeout = timeout if timeout is not None else httpx.USE_CLIENT_DEFAULT
         try:
             response = await self._client_for(target).post(
-                url, json=payload, timeout=timeout
+                url, json=payload, timeout=request_timeout
             )
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:

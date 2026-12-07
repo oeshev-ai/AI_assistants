@@ -605,6 +605,29 @@ async def test_http_timeout_handling(
 
 
 @pytest.mark.asyncio
+async def test_post_json_keeps_client_timeout_when_omitted(
+    assist_client: AssistAIClient,
+    respx_mock: MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Без явного timeout запрос не отключает лимит клиента (не timeout=None)."""
+    respx_mock.post(CHAT_URL).mock(return_value=httpx.Response(200, json={"ok": True}))
+    seen: dict[str, object] = {}
+    client = assist_client._http
+    original = client.post
+
+    async def spy(url: str, **kwargs: object) -> httpx.Response:
+        seen["timeout"] = kwargs.get("timeout")
+        return await original(url, **kwargs)
+
+    monkeypatch.setattr(client, "post", spy)
+    await assist_client._post_json(
+        "chat/completions", {"model": "openai/gpt-4o", "messages": []}
+    )
+    assert seen["timeout"] is not None
+
+
+@pytest.mark.asyncio
 async def test_max_tool_iterations_limit(
     assist_client: AssistAIClient,
     respx_mock: MockRouter,
