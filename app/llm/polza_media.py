@@ -444,12 +444,12 @@ def polza_size_fields(size: str | None) -> dict[str, str]:
             "aspect_ratio": aspect,
             "size": _gpt_pixel_size(width, height, aspect),
         }
-    aspect = _ASPECT_RATIO.fullmatch(cleaned)
-    if aspect is not None:
+    ratio = _ASPECT_RATIO.fullmatch(cleaned)
+    if ratio is not None:
         return {
             "aspect_ratio": snap_aspect_ratio(
-                int(aspect.group(1)) * 1000,
-                int(aspect.group(2)) * 1000,
+                int(ratio.group(1)) * 1000,
+                int(ratio.group(2)) * 1000,
                 _GPT_IMAGE_ASPECTS,
             )
         }
