@@ -142,6 +142,8 @@ def test_user_hash_uses_hmac_when_secret_set(monkeypatch) -> None:
         ("1536x1024", {"aspect_ratio": "3:2", "size": "1536x1024"}),
         ("1024x1536", {"aspect_ratio": "2:3", "size": "1024x1536"}),
         ("1024x1024", {"aspect_ratio": "1:1", "size": "1024x1024"}),
+        # 736/1024 ближе к запрещённому 5:7; flare принимает 3:4 и 768x1024.
+        ("736x1024", {"aspect_ratio": "3:4", "size": "768x1024"}),
         ("auto", {"aspect_ratio": "auto"}),
         ("16:9", {"aspect_ratio": "16:9"}),
         ("1K", {"size": "1K"}),
@@ -213,6 +215,12 @@ _FLUX = "black-forest-labs/flux-3-image"
 )
 def test_flux_request_fields(size: str, expected: dict[str, Any]) -> None:
     assert polza_request_fields(_FLUX, size, quality="high") == expected
+
+
+def test_flux_keeps_five_to_seven_that_flare_rejects() -> None:
+    fields = polza_request_fields(_FLUX, "736x1024", quality="high")
+    assert fields["aspect_ratio"] == "5:7"
+    assert fields["size"] is None
 
 
 def test_flux_body_omits_quality_size_format_and_openai_pin() -> None:
@@ -309,6 +317,7 @@ def test_error_fixture_maps_without_internals(
     assert "input.prompt" not in exc.message
     logged = [entry for entry in logs if entry["event"] == "polza_media_error"]
     assert logged and logged[0]["trace_id"] == trace_id
+    assert "input.prompt" in logged[0]["detail"]
 
 
 def test_error_logs_reason_and_provider_name() -> None:
@@ -326,6 +335,7 @@ def test_error_logs_reason_and_provider_name() -> None:
     entry = next(item for item in logs if item["event"] == "polza_media_error")
     assert entry["reason"] == "upstream_error"
     assert entry["provider_name"] == "OpenAI"
+    assert entry["detail"] == "upstream down"
 
 
 @pytest.mark.asyncio

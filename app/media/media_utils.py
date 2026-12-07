@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 import shutil
 import tempfile
@@ -90,6 +91,36 @@ def downscale_for_edit(data: bytes, mime: str, max_edge: int) -> tuple[bytes, st
         finally:
             if oriented is not image:
                 oriented.close()
+
+
+def fit_image_size_to_ratio(width: int, height: int, numer: int, denom: int) -> str:
+    """Ближайший размер GPT Image с точным соотношением ``numer:denom``.
+
+    Стороны кратны 16, лимиты те же, что у ``fit_image_size``. Если точная
+    сетка в лимиты не помещается, остаётся ``fit_image_size``.
+    """
+    numer = max(int(numer), 1)
+    denom = max(int(denom), 1)
+    step_w = 16 // math.gcd(numer, 16)
+    step_h = 16 // math.gcd(denom, 16)
+    step = math.lcm(step_w, step_h)
+    min_k = math.ceil(math.sqrt(_MIN_IMAGE_AREA / (numer * denom)))
+    max_k = min(
+        math.floor(math.sqrt(_MAX_IMAGE_AREA / (numer * denom))),
+        _MAX_IMAGE_SIDE // max(numer, denom),
+    )
+    k = ((min_k + step - 1) // step) * step
+    best: tuple[int, int, int] | None = None
+    while k <= max_k:
+        wide, tall = numer * k, denom * k
+        if max(wide / tall, tall / wide) <= _MAX_IMAGE_RATIO:
+            dist = (wide - width) ** 2 + (tall - height) ** 2
+            if best is None or dist < best[0]:
+                best = (dist, wide, tall)
+        k += step
+    if best is None:
+        return fit_image_size(width, height)
+    return f"{best[1]}x{best[2]}"
 
 
 def fit_image_size(width: int, height: int) -> str:
