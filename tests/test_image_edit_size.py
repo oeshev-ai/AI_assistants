@@ -9,7 +9,7 @@ import pytest
 from respx import MockRouter
 
 from app.llm.assist_ai import AssistAIClient
-from app.media.media_utils import fit_image_size
+from app.media.media_utils import fit_image_size, fit_image_size_to_ratio
 
 
 def _limits(width: int, height: int) -> None:
@@ -18,6 +18,16 @@ def _limits(width: int, height: int) -> None:
     assert max(width, height) <= 3840
     assert max(width / height, height / width) <= 3.0 + 1e-6
     assert 655_360 <= width * height <= 8_294_400
+
+
+def test_fit_image_size_to_ratio_matches_exact_grid() -> None:
+    fitted = fit_image_size_to_ratio(736, 1024, 3, 4)
+    width, height = (int(part) for part in fitted.split("x"))
+    assert (width, height) == (768, 1024)
+    assert width * 4 == height * 3
+    _limits(width, height)
+    kept = fit_image_size_to_ratio(1536, 1024, 3, 2)
+    assert kept == "1536x1024"
 
 
 @pytest.mark.parametrize(

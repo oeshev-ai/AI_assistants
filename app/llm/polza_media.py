@@ -49,10 +49,8 @@ _MEDIA_PATH = "/v1/media"
 _MAX_USER_LEN = 256
 _MAX_POLL_ERRORS = 2
 
-# Соотношения, которые отдаём Polza. Расширено относительно набора FLUX
-# (``_snap_aspect_ratio`` в ``assist_ai``), но только значениями, которые
-# документация перечисляет явно; экзотику (``3:1``) снапим к ближайшему.
-# Каталог FLUX 3 Image + flare: снапим неизвестные пропорции к ближайшему.
+# Каталог FLUX 3 Image. ``5:7`` / ``7:5`` / ``9:21`` здесь есть, у GPT Image — нет:
+# flare отвечает 400 на ``aspect_ratio=5:7``.
 POLZA_ASPECTS: tuple[tuple[int, int], ...] = (
     (1, 1),
     (5, 4),
@@ -69,6 +67,59 @@ POLZA_ASPECTS: tuple[tuple[int, int], ...] = (
     (1, 2),
     (21, 9),
     (9, 21),
+)
+# ``openai/gpt-image-2.6-flare`` в ``/v1/models``: без 5:7, 7:5 и 9:21.
+_GPT_IMAGE_ASPECTS: tuple[tuple[int, int], ...] = (
+    (1, 1),
+    (5, 4),
+    (4, 5),
+    (4, 3),
+    (3, 4),
+    (3, 2),
+    (2, 3),
+    (16, 9),
+    (9, 16),
+    (2, 1),
+    (1, 2),
+    (21, 9),
+    (3, 1),
+    (1, 3),
+)
+_KLEIN_ASPECTS: tuple[tuple[int, int], ...] = (
+    (1, 1),
+    (4, 3),
+    (3, 4),
+    (3, 2),
+    (2, 3),
+    (16, 9),
+    (9, 16),
+    (21, 9),
+    (9, 21),
+)
+_QWEN_ASPECTS: tuple[tuple[int, int], ...] = (
+    (1, 1),
+    (4, 3),
+    (3, 4),
+    (3, 2),
+    (2, 3),
+    (16, 9),
+    (9, 16),
+)
+_NANO_ASPECTS: tuple[tuple[int, int], ...] = (
+    (1, 1),
+    (5, 4),
+    (4, 5),
+    (4, 3),
+    (3, 4),
+    (3, 2),
+    (2, 3),
+    (16, 9),
+    (9, 16),
+    (21, 9),
+    (4, 1),
+    (1, 4),
+    (8, 1),
+    (1, 8),
 )
 _FLUX_RESOLUTIONS = frozenset({"768", "1K", "1.5K", "2K", "4K"})
 _PIXEL_SIZE = re.compile(r"^(\d+)\s*[xX×]\s*(\d+)$")
@@ -190,13 +241,17 @@ class MediaResult:
         return response
 
 
-def snap_aspect_ratio(width: int, height: int) -> str:
-    """Ближайшее соотношение сторон из набора Polza."""
-    if width <= 0 or height <= 0:
+def snap_aspect_ratio(
+    width: int,
+    height: int,
+    aspects: tuple[tuple[int, int], ...] = POLZA_ASPECTS,
+) -> str:
+    """Ближайшее соотношение сторон из каталога модели."""
+    if width <= 0 or height <= 0 or not aspects:
         return "1:1"
     target = width / height
     numer, denom = min(
-        POLZA_ASPECTS,
+        aspects,
         key=lambda item: abs((item[0] / item[1]) - target),
     )
     return f"{numer}:{denom}"
@@ -240,6 +295,7 @@ class PolzaMediaProfile:
     pin_upstream: bool
     send_max_price: bool
     allow_aspect_auto: bool
+    aspects: tuple[tuple[int, int], ...] = POLZA_ASPECTS
     unsupported: bool = False
 
 
@@ -275,6 +331,7 @@ def polza_media_profile(model: str) -> PolzaMediaProfile:
             pin_upstream=False,
             send_max_price=False,
             allow_aspect_auto=True,
+            aspects=_NANO_ASPECTS,
         )
     if mid.startswith("openai/") or "gpt-image" in mid:
         # Token pricing: ``max_price.image`` → 400 «цена не определена».
@@ -287,6 +344,7 @@ def polza_media_profile(model: str) -> PolzaMediaProfile:
             pin_upstream=True,
             send_max_price=False,
             allow_aspect_auto=True,
+            aspects=_GPT_IMAGE_ASPECTS,
         )
     if "klein" in mid:
         # ``unitParam=max_images``: max_price с image_resolution даёт 400.
@@ -299,6 +357,7 @@ def polza_media_profile(model: str) -> PolzaMediaProfile:
             pin_upstream=False,
             send_max_price=False,
             allow_aspect_auto=False,
+            aspects=_KLEIN_ASPECTS,
         )
     if "flux" in mid or "black-forest" in mid:
         return PolzaMediaProfile(
@@ -321,6 +380,7 @@ def polza_media_profile(model: str) -> PolzaMediaProfile:
             pin_upstream=False,
             send_max_price=True,
             allow_aspect_auto=False,
+            aspects=_QWEN_ASPECTS,
         )
     return PolzaMediaProfile(
         model_id=resolved,
@@ -354,11 +414,23 @@ def _snap_resolution(raw: str, allowed: frozenset[str]) -> str:
     )
 
 
+def _gpt_pixel_size(width: int, height: int, aspect: str) -> str:
+    """Пиксели GPT Image, которые точно совпадают с ``aspect`` из каталога flare."""
+    numer_text, _, denom_text = aspect.partition(":")
+    numer, denom = int(numer_text), int(denom_text)
+    if width * denom == height * numer and width % 16 == 0 and height % 16 == 0:
+        return f"{width}x{height}"
+    from app.media.media_utils import fit_image_size_to_ratio
+
+    return fit_image_size_to_ratio(width, height, numer, denom)
+
+
 def polza_size_fields(size: str | None) -> dict[str, str]:
     """Размер из ``fit_image_size`` / аргумента → поля ``aspect_ratio`` и ``size``.
 
-    Пиксели сохраняются в ``size`` (``WIDTHxHEIGHT``), ``aspect_ratio`` — ближайший
-    из ``POLZA_ASPECTS``. ``auto`` → ``aspect_ratio: auto`` без размера.
+    ``aspect_ratio`` — ближайший из каталога GPT Image (без ``5:7``). Пиксели
+    подгоняются под эту пропорцию: flare отвечает 400, если пара не сходится.
+    ``auto`` → ``aspect_ratio: auto`` без размера.
     Для OpenAI-моделей на Polza; FLUX/Qwen — через ``polza_request_fields``.
     """
     cleaned = (size or "").strip()
@@ -367,15 +439,18 @@ def polza_size_fields(size: str | None) -> dict[str, str]:
     pixel = _PIXEL_SIZE.fullmatch(cleaned)
     if pixel is not None:
         width, height = int(pixel.group(1)), int(pixel.group(2))
+        aspect = snap_aspect_ratio(width, height, _GPT_IMAGE_ASPECTS)
         return {
-            "aspect_ratio": snap_aspect_ratio(width, height),
-            "size": f"{width}x{height}",
+            "aspect_ratio": aspect,
+            "size": _gpt_pixel_size(width, height, aspect),
         }
     aspect = _ASPECT_RATIO.fullmatch(cleaned)
     if aspect is not None:
         return {
             "aspect_ratio": snap_aspect_ratio(
-                int(aspect.group(1)) * 1000, int(aspect.group(2)) * 1000
+                int(aspect.group(1)) * 1000,
+                int(aspect.group(2)) * 1000,
+                _GPT_IMAGE_ASPECTS,
             )
         }
     tier = _TIER_SIZE.fullmatch(cleaned)
@@ -430,7 +505,7 @@ def polza_request_fields(
         pixel = _PIXEL_SIZE.fullmatch(cleaned)
         if pixel is not None:
             width, height = int(pixel.group(1)), int(pixel.group(2))
-            aspect = snap_aspect_ratio(width, height)
+            aspect = snap_aspect_ratio(width, height, profile.aspects)
             resolution = _snap_resolution(
                 image_resolution_tier(width, height), profile.resolutions
             )
@@ -438,7 +513,9 @@ def polza_request_fields(
             ratio = _ASPECT_RATIO.fullmatch(cleaned)
             if ratio is not None:
                 aspect = snap_aspect_ratio(
-                    int(ratio.group(1)) * 1000, int(ratio.group(2)) * 1000
+                    int(ratio.group(1)) * 1000,
+                    int(ratio.group(2)) * 1000,
+                    profile.aspects,
                 )
             else:
                 tier = _TIER_SIZE.fullmatch(cleaned)
@@ -546,17 +623,25 @@ def _parse_retry_after(response: httpx.Response) -> float | None:
     return value if value >= 0 else None
 
 
-def _error_parts(body: Any) -> tuple[str | None, str | None, dict[str, Any]]:
-    """(code, trace_id, metadata) из тела ошибки Polza."""
+def _error_parts(
+    body: Any,
+) -> tuple[str | None, str | None, dict[str, Any], str | None]:
+    """(code, trace_id, metadata, message) из тела ошибки Polza."""
     if not isinstance(body, dict):
-        return None, None, {}
+        return None, None, {}, None
     error = body.get("error")
     trace_id = body.get("trace_id")
     if not isinstance(error, dict):
-        return None, trace_id if isinstance(trace_id, str) else None, {}
+        return None, trace_id if isinstance(trace_id, str) else None, {}, None
     code = error.get("code")
     nested_trace = error.get("trace_id")
     metadata = error.get("metadata")
+    message = error.get("message")
+    detail = (
+        str(message).strip()[:300]
+        if isinstance(message, str) and message.strip()
+        else None
+    )
     return (
         str(code) if code else None,
         (
@@ -565,6 +650,7 @@ def _error_parts(body: Any) -> tuple[str | None, str | None, dict[str, Any]]:
             else (trace_id if isinstance(trace_id, str) else None)
         ),
         metadata if isinstance(metadata, dict) else {},
+        detail,
     )
 
 
@@ -589,7 +675,7 @@ def map_media_error(
     job_committed: bool = False,
 ) -> AssistAIError:
     """``error.code`` → ``AssistAIError``. Внутренности только в лог."""
-    code, trace_id, metadata = _error_parts(body)
+    code, trace_id, metadata, detail = _error_parts(body)
     if code is None:
         if status_code is not None and status_code in _STATUS_CODES:
             code = _STATUS_CODES[status_code]
@@ -605,6 +691,7 @@ def map_media_error(
         trace_id=trace_id,
         reason=metadata.get("reason"),
         provider_name=metadata.get("provider_name"),
+        detail=detail,
         medium=medium,
     )
     return AssistAIError(
