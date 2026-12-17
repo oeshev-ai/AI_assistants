@@ -2,7 +2,7 @@
 
 > Бот, который отвечает вместо менеджера: понимает живой текст, помнит клиента, работает с документами, фото и голосом. Не конструктор — код на вашем сервере.
 
-[![CI](https://github.com/oeshev-ai/AI_assistants/actions/workflows/ci.yml/badge.svg)](https://github.com/oeshev-ai/AI_assistants/actions)
+[![CI](https://github.com/oeshev-ai/AI_assistants/actions/workflows/ci.yml/badge.svg)](https://github.com/oeshev-ai/AI_assistants/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11-blue)
 ![aiogram](https://img.shields.io/badge/aiogram-3.x-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
