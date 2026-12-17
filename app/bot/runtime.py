@@ -127,6 +127,7 @@ from app.bot.models import (  # noqa: F401
     _tts_voices_for,
     _vision_model_of,
 )
+from app.bot.telegram_format import format_for_telegram, strip_markup_for_speech
 from app.bot.telegram_text import (
     TELEGRAM_TEXT_LIMIT,
     TELEGRAM_TEXT_SAFE,
@@ -918,9 +919,43 @@ async def _flood_send(send: Callable[[], Awaitable[Any]]) -> Any:
     return sent
 
 
+def _html_rejected(exc: TelegramBadRequest) -> bool:
+    """Bot API не принял HTML. Тогда тот же текст уходит без parse_mode."""
+    lowered = str(exc).lower()
+    return "parse entities" in lowered or "can't parse" in lowered
+
+
+async def _answer_message(message: Message, text: str) -> Message:
+    """Ответ персоны: ``**жирный**`` становится выделением, иначе обычный текст."""
+    body, mode = format_for_telegram(text)
+    try:
+        if mode:
+            return await message.answer(body, parse_mode=mode)
+        return await message.answer(body)
+    except TelegramBadRequest as exc:
+        if not (mode and _html_rejected(exc)):
+            raise
+        logger.warning("HTML ответа не разобран, отправляю простым текстом")
+        return await message.answer(text)
+
+
+async def _edit_message_text(status: Message, text: str) -> Message:
+    """Та же разметка, что у ``_answer_message``, для черновика стрима."""
+    body, mode = format_for_telegram(text)
+    try:
+        if mode:
+            return await status.edit_text(body, parse_mode=mode)
+        return await status.edit_text(body)
+    except TelegramBadRequest as exc:
+        if not (mode and _html_rejected(exc)):
+            raise
+        logger.warning("HTML ответа не разобран, правлю простым текстом")
+        return await status.edit_text(text)
+
+
 async def _answer_chunk(message: Message, chunk: str) -> bool:
     try:
-        if await _retry_after_flood(lambda: message.answer(chunk)) is False:
+        if await _retry_after_flood(lambda: _answer_message(message, chunk)) is False:
             return False
         return True
     except TelegramRetryAfter as exc:
@@ -940,7 +975,10 @@ async def _answer_halved(message: Message, chunk: str) -> bool:
     if not shorter or shorter == chunk:
         return False
     try:
-        if await _retry_after_flood(lambda: message.answer(shorter)) is False:
+        if (
+            await _retry_after_flood(lambda: _answer_message(message, shorter))
+            is False
+        ):
             return False
     except TelegramRetryAfter as exc:
         logger.warning("Повтор после flood control не прошёл: %s", exc)
@@ -1027,7 +1065,10 @@ async def _edit_stream(status: Message, text: str, previous: str) -> str:
     if not visible or visible == previous:
         return previous
     try:
-        if await _retry_after_flood(lambda: status.edit_text(visible)) is False:
+        if (
+            await _retry_after_flood(lambda: _edit_message_text(status, visible))
+            is False
+        ):
             return previous
     except TelegramRetryAfter as exc:
         logger.warning("Повтор после flood control не прошёл: %s", exc)
@@ -1495,7 +1536,7 @@ async def _send_voice_reply(
     text: str,
 ) -> None:
     """Озвучивает ответ персоны. Сбой TTS не откатывает текст и историю."""
-    tts_text = M._clip_tts_text(text)
+    tts_text = M._clip_tts_text(strip_markup_for_speech(text))
     if not tts_text:
         return
     model = M._tts_model_of(profile, assistant)
