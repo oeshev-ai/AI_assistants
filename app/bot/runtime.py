@@ -5,9 +5,15 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from typing import cast
 
 from aiogram.exceptions import TelegramRetryAfter
-from aiogram.types import InaccessibleMessage
+from aiogram.types import (
+    InaccessibleMessage,
+    InputRichBlockParagraph,
+    InputRichMessage,
+    RichTextMarked,
+)
 from pydantic import ValidationError
 
 import app.bot.screens as screens
@@ -126,6 +132,11 @@ from app.bot.models import (  # noqa: F401
     _tts_model_of,
     _tts_voices_for,
     _vision_model_of,
+)
+from app.bot.telegram_format import (
+    format_for_telegram,
+    marked_runs,
+    strip_markup_for_speech,
 )
 from app.bot.telegram_text import (
     TELEGRAM_TEXT_LIMIT,
@@ -918,9 +929,89 @@ async def _flood_send(send: Callable[[], Awaitable[Any]]) -> Any:
     return sent
 
 
+def _html_rejected(exc: TelegramBadRequest) -> bool:
+    """Bot API не принял разметку. Тогда тот же текст уходит без parse_mode."""
+    lowered = str(exc).lower()
+    return "parse entities" in lowered or "can't parse" in lowered
+
+
+def _unchanged_message(exc: TelegramBadRequest) -> bool:
+    return "message is not modified" in str(exc).lower()
+
+
+def _marked_rich_message(text: str) -> InputRichMessage | None:
+    """``**фрагмент**`` → пометка rich message. Обычный текст остаётся без разметки.
+
+    Тег ``<b>`` в поле text клиент больше не рисует выделением: звёздочки
+    пропадают, а слова остаются обычными. Пометка живёт в rich message.
+    """
+    runs = marked_runs(text)
+    if not runs:
+        return None
+    nodes: list[str | RichTextMarked] = []
+    for kind, chunk in runs:
+        if not chunk:
+            continue
+        if kind == "marked":
+            nodes.append(RichTextMarked(text=chunk))
+        else:
+            nodes.append(chunk)
+    if not nodes:
+        return None
+    body: str | RichTextMarked | list[str | RichTextMarked] = (
+        nodes[0] if len(nodes) == 1 else nodes
+    )
+    # RichTextUnion — рекурсивный алиас, mypy не принимает собранный список.
+    return InputRichMessage(blocks=[InputRichBlockParagraph(text=cast(Any, body))])
+
+
+async def _answer_message(message: Message, text: str) -> Message:
+    """Ответ персоны: ``**фрагмент**`` становится выделением, иначе обычный текст."""
+    rich = _marked_rich_message(text)
+    if rich is not None:
+        try:
+            return await message.answer_rich(rich)
+        except TelegramBadRequest as exc:
+            if _unchanged_message(exc):
+                raise
+            logger.warning("Rich-сообщение не принято, отправляю HTML: %s", exc)
+    body, mode = format_for_telegram(text)
+    try:
+        if mode:
+            return await message.answer(body, parse_mode=mode)
+        return await message.answer(body)
+    except TelegramBadRequest as exc:
+        if not (mode and _html_rejected(exc)):
+            raise
+        logger.warning("HTML ответа не разобран, отправляю простым текстом")
+        return await message.answer(text)
+
+
+async def _edit_message_text(status: Message, text: str) -> Message | bool:
+    """Та же разметка, что у ``_answer_message``, для черновика стрима."""
+    rich = _marked_rich_message(text)
+    if rich is not None:
+        try:
+            return await status.edit_text(rich_message=rich)
+        except TelegramBadRequest as exc:
+            if _unchanged_message(exc):
+                raise
+            logger.warning("Rich-сообщение не принято, правлю HTML: %s", exc)
+    body, mode = format_for_telegram(text)
+    try:
+        if mode:
+            return await status.edit_text(body, parse_mode=mode)
+        return await status.edit_text(body)
+    except TelegramBadRequest as exc:
+        if not (mode and _html_rejected(exc)):
+            raise
+        logger.warning("HTML ответа не разобран, правлю простым текстом")
+        return await status.edit_text(text)
+
+
 async def _answer_chunk(message: Message, chunk: str) -> bool:
     try:
-        if await _retry_after_flood(lambda: message.answer(chunk)) is False:
+        if await _retry_after_flood(lambda: _answer_message(message, chunk)) is False:
             return False
         return True
     except TelegramRetryAfter as exc:
@@ -940,7 +1031,7 @@ async def _answer_halved(message: Message, chunk: str) -> bool:
     if not shorter or shorter == chunk:
         return False
     try:
-        if await _retry_after_flood(lambda: message.answer(shorter)) is False:
+        if await _retry_after_flood(lambda: _answer_message(message, shorter)) is False:
             return False
     except TelegramRetryAfter as exc:
         logger.warning("Повтор после flood control не прошёл: %s", exc)
@@ -1027,7 +1118,10 @@ async def _edit_stream(status: Message, text: str, previous: str) -> str:
     if not visible or visible == previous:
         return previous
     try:
-        if await _retry_after_flood(lambda: status.edit_text(visible)) is False:
+        if (
+            await _retry_after_flood(lambda: _edit_message_text(status, visible))
+            is False
+        ):
             return previous
     except TelegramRetryAfter as exc:
         logger.warning("Повтор после flood control не прошёл: %s", exc)
@@ -1495,7 +1589,7 @@ async def _send_voice_reply(
     text: str,
 ) -> None:
     """Озвучивает ответ персоны. Сбой TTS не откатывает текст и историю."""
-    tts_text = M._clip_tts_text(text)
+    tts_text = M._clip_tts_text(strip_markup_for_speech(text))
     if not tts_text:
         return
     model = M._tts_model_of(profile, assistant)
