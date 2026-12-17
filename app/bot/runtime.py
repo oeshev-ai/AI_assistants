@@ -939,7 +939,7 @@ async def _answer_message(message: Message, text: str) -> Message:
         return await message.answer(text)
 
 
-async def _edit_message_text(status: Message, text: str) -> Message:
+async def _edit_message_text(status: Message, text: str) -> Message | bool:
     """Та же разметка, что у ``_answer_message``, для черновика стрима."""
     body, mode = format_for_telegram(text)
     try:
