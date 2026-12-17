@@ -1,3 +1,5 @@
+[![CI](https://github.com/oeshev-ai/AI_assistants/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/oeshev-ai/AI_assistants/actions/workflows/ci.yml)
+[![Deploy](https://github.com/oeshev-ai/AI_assistants/actions/workflows/deploy.yml/badge.svg)](https://github.com/oeshev-ai/AI_assistants/actions/workflows/deploy.yml)
 # AI Assistants
 
 Telegram-бот с несколькими персонами и темами. Диалог стримится, модель сама вызывает инструменты: погода, валюты, веб-поиск, картинки, видео, расшифровка и озвучка. Основной провайдер — Polza.ai, запасной — ProxyAPI, ровно один раз на запрос.
