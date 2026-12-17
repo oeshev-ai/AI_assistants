@@ -30,6 +30,54 @@ def format_for_telegram(text: str) -> tuple[str, str | None]:
     return rendered, "HTML"
 
 
+def marked_runs(text: str) -> list[tuple[str, str]] | None:
+    """Куски ответа: обычный текст и фрагменты внутри ``**...**``.
+
+    ``None`` — закрытых пар нет, строку нужно отправить как есть.
+    Звёздочки внутри ``код`` и ``` блока не считаются выделением.
+    """
+    runs: list[tuple[str, str]] = []
+    changed = False
+    i = 0
+    plain_start = 0
+    n = len(text)
+    while i < n:
+        if text.startswith("```", i):
+            close = text.find("```", i + 3)
+            if close == -1:
+                break
+            i = close + 3
+            continue
+        if text[i] == "`":
+            close = text.find("`", i + 1)
+            inner = text[i + 1 : close] if close != -1 else ""
+            if close != -1 and inner and "\n" not in inner:
+                i = close + 1
+                continue
+        if text.startswith("**", i):
+            close = text.find("**", i + 2)
+            inner = text[i + 2 : close] if close != -1 else ""
+            if (
+                close != -1
+                and inner.strip()
+                and "\n\n" not in inner
+                and "`" not in inner
+            ):
+                if plain_start < i:
+                    runs.append(("text", text[plain_start:i]))
+                runs.append(("marked", inner))
+                changed = True
+                i = close + 2
+                plain_start = i
+                continue
+        i += 1
+    if not changed:
+        return None
+    if plain_start < n:
+        runs.append(("text", text[plain_start:]))
+    return runs
+
+
 def strip_markup_for_speech(text: str) -> str:
     """Убирает маркеры, которые озвучка прочитала бы вслух."""
     cleaned = _LINK.sub(r"\1", text)

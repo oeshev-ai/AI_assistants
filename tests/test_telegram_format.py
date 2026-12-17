@@ -4,9 +4,14 @@ from __future__ import annotations
 
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import SendMessage
+from aiogram.types import RichTextMarked
 
 from app.bot import runtime
-from app.bot.telegram_format import format_for_telegram, strip_markup_for_speech
+from app.bot.telegram_format import (
+    format_for_telegram,
+    marked_runs,
+    strip_markup_for_speech,
+)
 from app.bot.telegram_text import TELEGRAM_TEXT_LIMIT, clip_telegram_text
 
 _SAMPLE = (
@@ -14,6 +19,22 @@ _SAMPLE = (
     "днём **+13…+15 °C**, ночью **+2…+12 °C**.\n"
     "За **50 000 ₽** — примерно **30 805 лир** по текущему курсу."
 )
+
+
+def test_marked_runs_keep_plain_words_around_highlights() -> None:
+    runs = marked_runs(_SAMPLE)
+    assert runs is not None
+    marked = [chunk for kind, chunk in runs if kind == "marked"]
+    assert marked == [
+        "ясно, +7 °C",
+        "+13…+15 °C",
+        "+2…+12 °C",
+        "50 000 ₽",
+        "30 805 лир",
+    ]
+    assert runs[0] == ("text", "Сейчас в Стамбуле ")
+    assert marked_runs("ещё **ясно") is None
+    assert marked_runs("вызови `**kwargs`") is None
 
 
 def test_persona_bold_becomes_telegram_html() -> None:
@@ -70,48 +91,86 @@ def _parse_error(text: str) -> TelegramBadRequest:
     )
 
 
-async def test_stream_edit_sends_html_bold() -> None:
-    edited: list[tuple[str, str | None]] = []
+def _marked_chunks(rich: object) -> list[str]:
+    blocks = getattr(rich, "blocks", None)
+    assert blocks
+    nodes = blocks[0].text
+    if isinstance(nodes, RichTextMarked):
+        return [nodes.text] if isinstance(nodes.text, str) else []
+    assert isinstance(nodes, list)
+    return [node.text for node in nodes if isinstance(node, RichTextMarked)]
+
+
+async def test_stream_edit_sends_marked_rich_message() -> None:
+    edited: list[object] = []
 
     class _Status:
-        async def edit_text(self, value: str, parse_mode: str | None = None) -> None:
-            edited.append((value, parse_mode))
+        async def edit_text(
+            self,
+            value: str | None = None,
+            parse_mode: str | None = None,
+            rich_message: object | None = None,
+        ) -> None:
+            del value, parse_mode
+            edited.append(rich_message)
 
     shown = await runtime._edit_stream(_Status(), _SAMPLE, "")  # type: ignore[arg-type]
     assert shown == _SAMPLE
-    assert edited == [(format_for_telegram(_SAMPLE)[0], "HTML")]
+    assert len(edited) == 1
+    assert _marked_chunks(edited[0]) == [
+        "ясно, +7 °C",
+        "+13…+15 °C",
+        "+2…+12 °C",
+        "50 000 ₽",
+        "30 805 лир",
+    ]
 
 
 async def test_stream_edit_falls_back_to_plain_text() -> None:
     seen: list[str | None] = []
 
     class _Status:
-        async def edit_text(self, value: str, parse_mode: str | None = None) -> None:
+        async def edit_text(
+            self,
+            value: str | None = None,
+            parse_mode: str | None = None,
+            rich_message: object | None = None,
+        ) -> None:
+            if rich_message is not None:
+                seen.append("rich")
+                raise _parse_error("rich")
             seen.append(parse_mode)
             if parse_mode:
-                raise _parse_error(value)
+                raise _parse_error(value or "")
 
     shown = await runtime._edit_stream(_Status(), "в **Стамбуле**", "")  # type: ignore[arg-type]
     assert shown == "в **Стамбуле**"
-    assert seen == ["HTML", None]
+    assert seen == ["rich", "HTML", None]
 
 
 async def test_send_text_renders_bold_and_keeps_raw_overflow_cut() -> None:
     text = "**ж**" + ("а" * 5000)
-    edited: list[str] = []
+    edited: list[object] = []
     sent: list[str] = []
 
     class _Status:
-        async def edit_text(self, value: str, parse_mode: str | None = None) -> None:
-            edited.append(value)
+        async def edit_text(
+            self,
+            value: str | None = None,
+            parse_mode: str | None = None,
+            rich_message: object | None = None,
+        ) -> None:
+            del value, parse_mode
+            edited.append(rich_message)
 
     class _Message:
         async def answer(self, value: str, parse_mode: str | None = None) -> None:
+            del parse_mode
             sent.append(value)
 
     shown = await runtime._edit_stream(_Status(), text, "")  # type: ignore[arg-type]
     head = clip_telegram_text(text, runtime.TELEGRAM_TEXT_SAFE)
     assert shown == head
-    assert edited == [format_for_telegram(head)[0]]
+    assert _marked_chunks(edited[0]) == ["ж"]
     await runtime._send_overflow(_Message(), text)  # type: ignore[arg-type]
     assert "".join(sent) == text[len(head) :]

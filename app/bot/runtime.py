@@ -5,9 +5,15 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from typing import cast
 
 from aiogram.exceptions import TelegramRetryAfter
-from aiogram.types import InaccessibleMessage
+from aiogram.types import (
+    InaccessibleMessage,
+    InputRichBlockParagraph,
+    InputRichMessage,
+    RichTextMarked,
+)
 from pydantic import ValidationError
 
 import app.bot.screens as screens
@@ -127,7 +133,11 @@ from app.bot.models import (  # noqa: F401
     _tts_voices_for,
     _vision_model_of,
 )
-from app.bot.telegram_format import format_for_telegram, strip_markup_for_speech
+from app.bot.telegram_format import (
+    format_for_telegram,
+    marked_runs,
+    strip_markup_for_speech,
+)
 from app.bot.telegram_text import (
     TELEGRAM_TEXT_LIMIT,
     TELEGRAM_TEXT_SAFE,
@@ -920,13 +930,51 @@ async def _flood_send(send: Callable[[], Awaitable[Any]]) -> Any:
 
 
 def _html_rejected(exc: TelegramBadRequest) -> bool:
-    """Bot API не принял HTML. Тогда тот же текст уходит без parse_mode."""
+    """Bot API не принял разметку. Тогда тот же текст уходит без parse_mode."""
     lowered = str(exc).lower()
     return "parse entities" in lowered or "can't parse" in lowered
 
 
+def _unchanged_message(exc: TelegramBadRequest) -> bool:
+    return "message is not modified" in str(exc).lower()
+
+
+def _marked_rich_message(text: str) -> InputRichMessage | None:
+    """``**фрагмент**`` → пометка rich message. Обычный текст остаётся без разметки.
+
+    Тег ``<b>`` в поле text клиент больше не рисует выделением: звёздочки
+    пропадают, а слова остаются обычными. Пометка живёт в rich message.
+    """
+    runs = marked_runs(text)
+    if not runs:
+        return None
+    nodes: list[str | RichTextMarked] = []
+    for kind, chunk in runs:
+        if not chunk:
+            continue
+        if kind == "marked":
+            nodes.append(RichTextMarked(text=chunk))
+        else:
+            nodes.append(chunk)
+    if not nodes:
+        return None
+    body: str | RichTextMarked | list[str | RichTextMarked] = (
+        nodes[0] if len(nodes) == 1 else nodes
+    )
+    # RichTextUnion — рекурсивный алиас, mypy не принимает собранный список.
+    return InputRichMessage(blocks=[InputRichBlockParagraph(text=cast(Any, body))])
+
+
 async def _answer_message(message: Message, text: str) -> Message:
-    """Ответ персоны: ``**жирный**`` становится выделением, иначе обычный текст."""
+    """Ответ персоны: ``**фрагмент**`` становится выделением, иначе обычный текст."""
+    rich = _marked_rich_message(text)
+    if rich is not None:
+        try:
+            return await message.answer_rich(rich)
+        except TelegramBadRequest as exc:
+            if _unchanged_message(exc):
+                raise
+            logger.warning("Rich-сообщение не принято, отправляю HTML: %s", exc)
     body, mode = format_for_telegram(text)
     try:
         if mode:
@@ -941,6 +989,14 @@ async def _answer_message(message: Message, text: str) -> Message:
 
 async def _edit_message_text(status: Message, text: str) -> Message | bool:
     """Та же разметка, что у ``_answer_message``, для черновика стрима."""
+    rich = _marked_rich_message(text)
+    if rich is not None:
+        try:
+            return await status.edit_text(rich_message=rich)
+        except TelegramBadRequest as exc:
+            if _unchanged_message(exc):
+                raise
+            logger.warning("Rich-сообщение не принято, правлю HTML: %s", exc)
     body, mode = format_for_telegram(text)
     try:
         if mode:
