@@ -104,7 +104,9 @@ def _append_fence(out: list[str], block: str) -> bool:
         return False
     escaped = html.escape(body if not lang or _LANG.fullmatch(lang) else block)
     if _LANG.fullmatch(lang):
-        out.append(f'<pre><code class="language-{lang}">{html.escape(body)}</code></pre>')
+        out.append(
+            f'<pre><code class="language-{lang}">{html.escape(body)}</code></pre>'
+        )
     else:
         out.append(f"<pre>{escaped}</pre>")
     return True

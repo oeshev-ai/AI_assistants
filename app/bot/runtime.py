@@ -975,10 +975,7 @@ async def _answer_halved(message: Message, chunk: str) -> bool:
     if not shorter or shorter == chunk:
         return False
     try:
-        if (
-            await _retry_after_flood(lambda: _answer_message(message, shorter))
-            is False
-        ):
+        if await _retry_after_flood(lambda: _answer_message(message, shorter)) is False:
             return False
     except TelegramRetryAfter as exc:
         logger.warning("Повтор после flood control не прошёл: %s", exc)
