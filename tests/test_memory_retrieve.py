@@ -15,6 +15,7 @@ from app.llm.chat_runtime import ChatRuntimeMixin
 from app.llm.context import estimate_tokens
 from app.llm.errors import AssistAIError
 from app.memory.extract_jobs import bind_fact_store
+from app.memory.extractor import explicit_memory_text
 from app.memory.retrieve import (
     _select_block,
     load_memory_block,
@@ -177,3 +178,84 @@ async def test_prepare_injects_block_outside_saved_history(
     assert all("Известные факты" not in str(item.get("content")) for item in saved)
     touched = next(row for row in store._rows.values() if row.user_id == 7)
     assert touched.last_used_at == datetime(2026, 6, 1, tzinfo=UTC)
+
+
+def test_remember_phrase_becomes_a_fact() -> None:
+    fact = explicit_memory_text("Запомни: я вегетарианец, живу в Казани")
+    assert fact == "Пользователь: я вегетарианец, живу в Казани"
+    assert explicit_memory_text("Куда поужинать и что по погоде?") is None
+
+
+class _Orthogonal:
+    async def embed(
+        self, texts: Sequence[str], *, user_id: int | None = None
+    ) -> tuple[tuple[float, ...], ...]:
+        del texts, user_id
+        return ((1.0, 0.0, 0.0),)
+
+
+async def test_saved_fact_is_injected_when_question_does_not_match() -> None:
+    store = FakeMemoryStorage(dim=3)
+    await store.add(
+        NewFact(
+            user_id=7,
+            fact="Пользователь вегетарианец и живёт в Казани",
+            embedding=(0.0, 1.0, 0.0),
+            embedding_model="baai/bge-m3",
+            source_kind="dialogue",
+        ),
+        facts_limit=10,
+    )
+    await store.add(
+        NewFact(
+            user_id=7,
+            fact="Длинный фрагмент сохранённого файла",
+            embedding=(0.0, 1.0, 0.0),
+            embedding_model="baai/bge-m3",
+            source_kind="file",
+        ),
+        facts_limit=10,
+    )
+    block, ids = await _select_block(
+        _Orthogonal(),
+        store,
+        7,
+        "Куда поужинать и что по погоде?",
+    )
+    assert "Казани" in block
+    assert "фрагмент" not in block
+    assert len(ids) == 1
+
+
+async def test_chat_remember_is_written_before_the_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MEMORY_ENABLED", "1")
+
+    class _Vectors:
+        def __init__(self, assistant: object) -> None:
+            del assistant
+
+        async def embed(
+            self, texts: Sequence[str], *, user_id: int | None = None
+        ) -> tuple[tuple[float, ...], ...]:
+            del texts, user_id
+            return ((0.0, 1.0, 0.0),)
+
+    monkeypatch.setattr("app.memory.embeddings.MemoryEmbeddings", _Vectors)
+    store = FakeMemoryStorage(dim=3)
+    bind_fact_store(store)
+    try:
+        from app.bot.runtime import _save_chat_memory
+
+        await _save_chat_memory(
+            object(),  # type: ignore[arg-type]
+            7,
+            "Запомни: я вегетарианец, живу в Казани",
+        )
+        rows = await store.list_active(7)
+    finally:
+        bind_fact_store(None)
+    assert len(rows) == 1
+    assert rows[0].source_kind == "explicit"
+    assert "Казани" in rows[0].fact

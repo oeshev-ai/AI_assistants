@@ -1702,6 +1702,30 @@ async def _chat_turn(chat_id: int) -> AsyncIterator[None]:
                 del _chat_turn_locks[chat_id]
 
 
+async def _save_chat_memory(
+    assistant: AssistAIClient, user_id: int, user_text: str
+) -> None:
+    """«Запомни: …» пишет факт сразу, до ответа и до смены темы."""
+    from app.memory.embeddings import MemoryEmbeddings
+    from app.memory.extract_jobs import current_fact_store
+    from app.memory.extractor import explicit_memory_text, remember_explicit
+
+    fact = explicit_memory_text(user_text)
+    if fact is None or not get_settings().memory_enabled:
+        return
+    store = current_fact_store()
+    if store is None:
+        return
+    try:
+        outcome = await remember_explicit(
+            store, MemoryEmbeddings(assistant), user_id, fact
+        )
+    except Exception as exc:
+        logger.warning("memory_explicit_chat_failed", error=type(exc).__name__)
+        return
+    logger.info("memory_explicit_chat", outcome=outcome)
+
+
 async def _process_user_message(
     message: Message,
     assistant: AssistAIClient,
@@ -1792,6 +1816,7 @@ async def _process_user_message_locked(
             await message.answer(exc.message)
             await _rollback_user(chat_id, profile.id, topic_storage, topic_id, message)
             return
+        await _save_chat_memory(assistant, user_id, user_text)
         history_limit = M._history_limit(profile)
         text_model = M._text_model_of(profile, assistant, chat_id=chat_id)
         logger.info(

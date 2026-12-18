@@ -102,6 +102,17 @@ async def load_memory_block(assistant: AssistAIClient, query: str) -> str:
         observe_memory_retrieval(time.perf_counter() - started, injected)
 
 
+# Факты с экрана «Память → Факты», которые персона должна знать в любой теме.
+# Куски файлов остаются только у поиска по похожести: их много и они длинные.
+_PROFILE_KINDS = frozenset({"explicit", "dialogue"})
+
+
+async def explicit_facts(store: FactStore, user_id: int) -> list[StoredFact]:
+    """Факты из диалога и «Запомни», новые первыми. Не зависят от вопроса."""
+    rows = await store.list_active(user_id)
+    return [row for row in rows if row.source_kind in _PROFILE_KINDS]
+
+
 async def _select_block(
     embedder: Embedder,
     store: FactStore,
@@ -109,22 +120,25 @@ async def _select_block(
     query: str,
 ) -> tuple[str, tuple[str, ...]]:
     settings = get_settings()
+    pinned = await explicit_facts(store, user_id)
     try:
         vectors = await embedder.embed([query], user_id=user_id)
     except (AssistAIError, BudgetExceededError, ValueError):
         logger.warning("memory_retrieve_embed_failed")
-        return "", ()
-    if len(vectors) != 1:
-        return "", ()
-    scored = await store.nearest(
-        user_id,
-        vectors[0],
-        limit=settings.memory_top_k,
-        min_cosine=0.35,
-    )
-    ranked = rank_facts(scored, now=datetime.now(UTC))
+        vectors = ()
+    ranked: list[StoredFact] = []
+    if len(vectors) == 1:
+        scored = await store.nearest(
+            user_id,
+            vectors[0],
+            limit=settings.memory_top_k,
+            min_cosine=0.35,
+        )
+        ranked = rank_facts(scored, now=datetime.now(UTC))
+    seen = {fact.id for fact in pinned}
+    merged = [*pinned, *[fact for fact in ranked if fact.id not in seen]]
     block, ids = render_fact_block(
-        ranked,
+        merged,
         max_tokens=settings.memory_prompt_tokens,
         chars_per_token=settings.chars_per_token,
     )

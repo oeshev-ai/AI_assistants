@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -204,6 +205,28 @@ def _without_data_urls(text: str) -> str:
 
 
 _B64 = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=\n\r")
+
+# «Запомни: …» в чате — явная запись, не догадка экстрактора.
+_REMEMBER = re.compile(
+    r"(?is)^\s*(?:запомни(?:те)?|remember)(?:\s+пожалуйста)?\s*[:\-—,.]?\s*(.+)\s*$"
+)
+
+
+def explicit_memory_text(user_text: str) -> str | None:
+    """Текст факта из «Запомни: …» или ``None``, если это обычная реплика."""
+    match = _REMEMBER.match(user_text.strip())
+    if match is None:
+        return None
+    body = match.group(1).strip()
+    if not body:
+        return None
+    if body.casefold().startswith("пользователь"):
+        fact = body
+    else:
+        fact = f"Пользователь: {body}"
+    if len(fact) > 300:
+        fact = fact[:299].rstrip() + "…"
+    return fact
 
 
 async def remember_explicit(

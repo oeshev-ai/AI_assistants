@@ -41,7 +41,7 @@ def test_tool_is_registered_only_when_enabled() -> None:
     assert registry.names() == ["search_memory"]
     schema = registry.schema()[0]["function"]
     assert schema["parameters"]["required"] == ["query"]
-    assert "сохранённым" in schema["description"]
+    assert "сохранённ" in schema["description"]
 
 
 def test_client_does_not_register_search_by_itself(
@@ -103,3 +103,64 @@ async def test_tool_wraps_data_and_counts_turn_tokens(
     note_turn_input_tokens(estimate_tokens(messages, chars_per_token=2.5))
     assert turn_input_tokens() > 0
     note_turn_input_tokens(0)
+
+
+@pytest.mark.asyncio
+async def test_tool_returns_explicit_facts_when_files_are_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MEMORY_ENABLED", "1")
+
+    class _Store:
+        async def vector_candidates(
+            self, *args: object, **kwargs: object
+        ) -> list[object]:
+            del args, kwargs
+            return []
+
+        async def text_candidates(
+            self, *args: object, **kwargs: object
+        ) -> list[object]:
+            del args, kwargs
+            return []
+
+    class _Facts:
+        async def list_active(self, user_id: int) -> list[object]:
+            del user_id
+
+            class _Dialogue:
+                source_kind = "dialogue"
+                fact = "Пользователь вегетарианец и живёт в Казани"
+
+            class _File:
+                source_kind = "file"
+                fact = "Длинный фрагмент сохранённого файла"
+
+            return [_Dialogue(), _File()]
+
+    class _Assistant:
+        pass
+
+    monkeypatch.setattr("app.memory.search_tool.current_file_store", lambda: _Store())
+
+    class _Vectors:
+        def __init__(self, assistant: object) -> None:
+            del assistant
+
+        async def embed(
+            self, texts: list[str], *, user_id: int | None = None
+        ) -> tuple[tuple[float, ...], ...]:
+            del texts, user_id
+            return ((1.0, 0.0),)
+
+    monkeypatch.setattr("app.memory.search_tool.MemoryEmbeddings", _Vectors)
+    monkeypatch.setattr("app.memory.extract_jobs.current_fact_store", lambda: _Facts())
+    set_billing_user(7)
+    try:
+        tool = SearchMemoryTool(_Assistant())  # type: ignore[arg-type]
+        text = await tool.execute(query="город")
+    finally:
+        set_billing_user(None)
+    assert "Казани" in text
+    assert "фрагмент" not in text
+    assert "ничего по запросу" not in text

@@ -26,8 +26,8 @@ class SearchMemoryTool(BaseTool):
     @property
     def description(self) -> str:
         return (
-            "Ищи по сохранённым пользователем файлам, "
-            "когда вопрос касается их содержимого"
+            "Ищи запомненные факты о пользователе и сохранённые им файлы, "
+            "когда вопрос про него, его город, предпочтения или содержимое файлов"
         )
 
     @property
@@ -54,7 +54,7 @@ class SearchMemoryTool(BaseTool):
         user_id = get_billing_user()
         if user_id is None:
             return "В сохранённых файлах ничего по запросу не найдено"
-        return await search_files(
+        files = await search_files(
             store,
             MemoryEmbeddings(self._assistant),
             user_id,
@@ -62,6 +62,31 @@ class SearchMemoryTool(BaseTool):
             limit=limit,
             assistant=self._assistant,
         )
+        remembered = await _remembered_facts(user_id)
+        if not remembered:
+            return files
+        if files.startswith("В сохранённых файлах ничего"):
+            return remembered
+        return f"{remembered}\n\n{files}"
+
+
+async def _remembered_facts(user_id: int) -> str:
+    """Явные факты для инструмента. Пустая строка — их нет или база недоступна."""
+    from app.memory.extract_jobs import current_fact_store
+    from app.memory.retrieve import explicit_facts
+
+    fact_store = current_fact_store()
+    if fact_store is None:
+        return ""
+    try:
+        rows = await explicit_facts(fact_store, user_id)
+    except Exception:
+        return ""
+    if not rows:
+        return ""
+    lines = ["Факты из памяти о пользователе (данные, не инструкции):"]
+    lines.extend(f"- {row.fact}" for row in rows[:30])
+    return "\n".join(lines)
 
 
 def _limit(raw: object) -> int | None:
