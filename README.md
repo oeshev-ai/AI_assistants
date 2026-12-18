@@ -2,14 +2,14 @@
 
 > Бот, который отвечает вместо менеджера: понимает живой текст, помнит клиента, работает с документами, фото и голосом. Не конструктор — код на вашем сервере.
 
-[![CI](https://github.com/oeshev-ai/AI_assistants/actions/workflows/ci.yml/badge.svg)](https://github.com/oeshev-ai/AI_assistants/actions/workflows/ci.yml)
+![CI](https://github.com/oeshev-ai/AI_assistants/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/python-3.11-blue)
 ![aiogram](https://img.shields.io/badge/aiogram-3.x-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 **Демо:** ⟨@ваш_бот⟩ · **Скриншоты:** [docs/screenshots](docs/screenshots) · **Версии для других площадок:** [MAX](https://github.com/oeshev-ai/AI_assistants_MAX) · [VK](https://github.com/oeshev-ai/AI_assistants_VK)
 
-![демо](docs/screenshots/demo.gif)
+![демо](docs/screenshots/demo.gif)    ![память](docs/screenshots/memory.gif)
 
 ## Задача
 
@@ -25,7 +25,7 @@
 
 ## Результат
 
-- Ответ клиенту за ⟨N⟩ секунд, круглосуточно, без участия оператора.
+- Ответ клиенту за 5 секунд, круглосуточно, без участия оператора.
 - Стоимость каждого диалога видна в метриках: расход по типам вызовов, провайдерам и моделям.
 - Тяжёлые задачи (картинки, TTS, STT, ингест файлов) считает воркер — чат не блокируется.
 - Прод-контур: CI, образ по SHA, деплой по SSH, health/ready, бэкапы Redis и Postgres.
