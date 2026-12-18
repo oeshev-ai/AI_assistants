@@ -30,17 +30,53 @@ def format_for_telegram(text: str) -> tuple[str, str | None]:
     return rendered, "HTML"
 
 
-def marked_runs(text: str) -> list[tuple[str, str]] | None:
-    """Куски ответа: обычный текст и фрагменты внутри ``**...**``.
+_HTML_TAG_NAME = {
+    "bold": "b",
+    "italic": "i",
+    "underline": "u",
+    "strike": "s",
+    "code": "code",
+}
+_HTML_KIND = {
+    "b": "bold",
+    "strong": "bold",
+    "i": "italic",
+    "em": "italic",
+    "u": "underline",
+    "ins": "underline",
+    "s": "strike",
+    "strike": "strike",
+    "del": "strike",
+    "code": "code",
+}
+_HTML_TAG = re.compile(
+    r"<(b|strong|i|em|u|ins|s|strike|del|code)>(.+?)</\1>",
+    re.IGNORECASE | re.DOTALL,
+)
 
-    ``None`` — закрытых пар нет, строку нужно отправить как есть.
-    Звёздочки внутри ``код`` и ``` блока не считаются выделением.
+
+def style_runs(text: str) -> list[tuple[str, str]] | None:
+    """Куски ответа: обычный текст и закрытая разметка.
+
+    ``**жирный**``, ``*курсив*``, ``<u>подчёркнутый</u>``, ``~~зачёркнутый~~``
+    и ``моноширинный``. ``None`` — ни одного закрытого фрагмента.
+    Внутри ``код`` и ``` блока маркеры не разбираются.
     """
     runs: list[tuple[str, str]] = []
     changed = False
     i = 0
     plain_start = 0
     n = len(text)
+
+    def emit(kind: str, start: int, end: int, inner: str) -> None:
+        nonlocal changed, i, plain_start
+        if plain_start < start:
+            runs.append(("text", text[plain_start:start]))
+        runs.append((kind, inner))
+        changed = True
+        i = end
+        plain_start = end
+
     while i < n:
         if text.startswith("```", i):
             close = text.find("```", i + 3)
@@ -51,24 +87,39 @@ def marked_runs(text: str) -> list[tuple[str, str]] | None:
         if text[i] == "`":
             close = text.find("`", i + 1)
             inner = text[i + 1 : close] if close != -1 else ""
-            if close != -1 and inner and "\n" not in inner:
-                i = close + 1
+            if close != -1 and inner and "\n" not in inner and "`" not in inner:
+                emit("code", i, close + 1, inner)
                 continue
         if text.startswith("**", i):
             close = text.find("**", i + 2)
             inner = text[i + 2 : close] if close != -1 else ""
+            if _closed_span(inner, close):
+                emit("bold", i, close + 2, inner)
+                continue
+        if text.startswith("~~", i):
+            close = text.find("~~", i + 2)
+            inner = text[i + 2 : close] if close != -1 else ""
+            if _closed_span(inner, close) and "~" not in inner:
+                emit("strike", i, close + 2, inner)
+                continue
+        tag = _HTML_TAG.match(text, i)
+        if tag and tag.start() == i:
+            inner = tag.group(2)
+            if inner.strip() and "\n\n" not in inner and "<" not in inner:
+                emit(_HTML_KIND[tag.group(1).lower()], i, tag.end(), inner)
+                continue
+        if text[i] == "*" and not text.startswith("**", i):
+            close = text.find("*", i + 1)
+            inner = text[i + 1 : close] if close != -1 else ""
             if (
                 close != -1
-                and inner.strip()
-                and "\n\n" not in inner
-                and "`" not in inner
+                and not text.startswith("**", close)
+                and _closed_span(inner, close)
+                and inner == inner.strip()
+                and "*" not in inner
+                and any(char.isalpha() for char in inner)
             ):
-                if plain_start < i:
-                    runs.append(("text", text[plain_start:i]))
-                runs.append(("marked", inner))
-                changed = True
-                i = close + 2
-                plain_start = i
+                emit("italic", i, close + 1, inner)
                 continue
         i += 1
     if not changed:
@@ -78,8 +129,36 @@ def marked_runs(text: str) -> list[tuple[str, str]] | None:
     return runs
 
 
+def rich_html(text: str) -> str | None:
+    """Rich HTML для Telegram. ``**жирный**`` становится ``<b>``, не ``<mark>``.
+
+    ``<mark>`` рисует обычный текст на выделенном фоне. Жирное начертание — ``<b>``.
+    """
+    runs = style_runs(text)
+    if not runs:
+        return None
+    parts: list[str] = []
+    for kind, chunk in runs:
+        escaped = html.escape(chunk).replace("\n", "<br>")
+        tag = _HTML_TAG_NAME.get(kind)
+        if tag is None:
+            parts.append(escaped)
+        else:
+            parts.append(f"<{tag}>{escaped}</{tag}>")
+    return "".join(parts)
+
+
+def _closed_span(inner: str, close: int) -> bool:
+    return (
+        close != -1 and bool(inner.strip()) and "\n\n" not in inner and "`" not in inner
+    )
+
+
 def strip_markup_for_speech(text: str) -> str:
     """Убирает маркеры, которые озвучка прочитала бы вслух."""
+    runs = style_runs(text)
+    if runs:
+        return "".join(chunk for _, chunk in runs)
     cleaned = _LINK.sub(r"\1", text)
     cleaned = _BOLD_PAIR.sub(r"\1", cleaned)
     return cleaned.replace("**", "").replace("```", "").replace("`", "")
@@ -103,12 +182,7 @@ def _render(text: str) -> tuple[str, bool]:
         if text.startswith("**", i):
             close = text.find("**", i + 2)
             inner = text[i + 2 : close] if close != -1 else ""
-            if (
-                close != -1
-                and inner.strip()
-                and "\n\n" not in inner
-                and "`" not in inner
-            ):
+            if _closed_span(inner, close):
                 out.append(f"<b>{_with_links(inner)}</b>")
                 changed = True
                 i = close + 2
@@ -116,6 +190,39 @@ def _render(text: str) -> tuple[str, bool]:
             out.append("**")
             i += 2
             continue
+        if text.startswith("~~", i):
+            close = text.find("~~", i + 2)
+            inner = text[i + 2 : close] if close != -1 else ""
+            if _closed_span(inner, close) and "~" not in inner:
+                out.append(f"<s>{html.escape(inner)}</s>")
+                changed = True
+                i = close + 2
+                continue
+        tag = _HTML_TAG.match(text, i)
+        if tag and tag.start() == i:
+            inner = tag.group(2)
+            kind = _HTML_KIND[tag.group(1).lower()]
+            if inner.strip() and "\n\n" not in inner and "<" not in inner:
+                tag_name = _HTML_TAG_NAME[kind]
+                out.append(f"<{tag_name}>{html.escape(inner)}</{tag_name}>")
+                changed = True
+                i = tag.end()
+                continue
+        if text[i] == "*" and not text.startswith("**", i):
+            close = text.find("*", i + 1)
+            inner = text[i + 1 : close] if close != -1 else ""
+            if (
+                close != -1
+                and not text.startswith("**", close)
+                and _closed_span(inner, close)
+                and inner == inner.strip()
+                and "*" not in inner
+                and any(char.isalpha() for char in inner)
+            ):
+                out.append(f"<i>{html.escape(inner)}</i>")
+                changed = True
+                i = close + 1
+                continue
         if text[i] == "`":
             close = text.find("`", i + 1)
             inner = text[i + 1 : close] if close != -1 else ""
@@ -175,7 +282,7 @@ def _with_links(segment: str) -> str:
 
 def _next_special(text: str, start: int) -> int:
     candidates = [len(text)]
-    for token in ("```", "**", "`", "["):
+    for token in ("```", "**", "~~", "`", "[", "*", "~", "<"):
         found = text.find(token, start)
         if found != -1:
             candidates.append(found)

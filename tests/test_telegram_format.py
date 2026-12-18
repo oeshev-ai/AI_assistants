@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import SendMessage
-from aiogram.types import RichTextMarked
 
 from app.bot import runtime
 from app.bot.telegram_format import (
     format_for_telegram,
-    marked_runs,
+    rich_html,
     strip_markup_for_speech,
+    style_runs,
 )
 from app.bot.telegram_text import TELEGRAM_TEXT_LIMIT, clip_telegram_text
 
@@ -21,11 +21,16 @@ _SAMPLE = (
 )
 
 
-def test_marked_runs_keep_plain_words_around_highlights() -> None:
-    runs = marked_runs(_SAMPLE)
+_FORMATS = (
+    "**Жирный текст**\n*Курсив*\n<u>Подчёркнутый</u>\n~~Зачёркнутый~~\n`Моноширинный`"
+)
+
+
+def test_style_runs_keep_plain_words_around_bold() -> None:
+    runs = style_runs(_SAMPLE)
     assert runs is not None
-    marked = [chunk for kind, chunk in runs if kind == "marked"]
-    assert marked == [
+    bold = [chunk for kind, chunk in runs if kind == "bold"]
+    assert bold == [
         "ясно, +7 °C",
         "+13…+15 °C",
         "+2…+12 °C",
@@ -33,8 +38,25 @@ def test_marked_runs_keep_plain_words_around_highlights() -> None:
         "30 805 лир",
     ]
     assert runs[0] == ("text", "Сейчас в Стамбуле ")
-    assert marked_runs("ещё **ясно") is None
-    assert marked_runs("вызови `**kwargs`") is None
+    assert style_runs("ещё **ясно") is None
+    assert style_runs("вызови `**kwargs`") == [
+        ("text", "вызови "),
+        ("code", "**kwargs"),
+    ]
+
+
+def test_style_runs_cover_the_five_formats() -> None:
+    assert style_runs(_FORMATS) == [
+        ("bold", "Жирный текст"),
+        ("text", "\n"),
+        ("italic", "Курсив"),
+        ("text", "\n"),
+        ("underline", "Подчёркнутый"),
+        ("text", "\n"),
+        ("strike", "Зачёркнутый"),
+        ("text", "\n"),
+        ("code", "Моноширинный"),
+    ]
 
 
 def test_persona_bold_becomes_telegram_html() -> None:
@@ -91,14 +113,17 @@ def _parse_error(text: str) -> TelegramBadRequest:
     )
 
 
-def _marked_chunks(rich: object) -> list[str]:
-    blocks = getattr(rich, "blocks", None)
-    assert blocks
-    nodes = blocks[0].text
-    if isinstance(nodes, RichTextMarked):
-        return [nodes.text] if isinstance(nodes.text, str) else []
-    assert isinstance(nodes, list)
-    return [node.text for node in nodes if isinstance(node, RichTextMarked)]
+def test_rich_html_uses_bold_tag_not_mark() -> None:
+    body = rich_html(_FORMATS)
+    assert body == (
+        "<b>Жирный текст</b><br>"
+        "<i>Курсив</i><br>"
+        "<u>Подчёркнутый</u><br>"
+        "<s>Зачёркнутый</s><br>"
+        "<code>Моноширинный</code>"
+    )
+    assert body is not None
+    assert "<mark>" not in body
 
 
 async def test_stream_edit_sends_marked_rich_message() -> None:
@@ -117,13 +142,11 @@ async def test_stream_edit_sends_marked_rich_message() -> None:
     shown = await runtime._edit_stream(_Status(), _SAMPLE, "")  # type: ignore[arg-type]
     assert shown == _SAMPLE
     assert len(edited) == 1
-    assert _marked_chunks(edited[0]) == [
-        "ясно, +7 °C",
-        "+13…+15 °C",
-        "+2…+12 °C",
-        "50 000 ₽",
-        "30 805 лир",
-    ]
+    html_body = getattr(edited[0], "html", "")
+    assert "<b>ясно, +7 °C</b>" in html_body
+    assert "<b>+13…+15 °C</b>" in html_body
+    assert "<b>50 000 ₽</b>" in html_body
+    assert "<mark>" not in html_body
 
 
 async def test_stream_edit_falls_back_to_plain_text() -> None:
@@ -171,6 +194,6 @@ async def test_send_text_renders_bold_and_keeps_raw_overflow_cut() -> None:
     shown = await runtime._edit_stream(_Status(), text, "")  # type: ignore[arg-type]
     head = clip_telegram_text(text, runtime.TELEGRAM_TEXT_SAFE)
     assert shown == head
-    assert _marked_chunks(edited[0]) == ["ж"]
+    assert "<b>ж</b>" in getattr(edited[0], "html", "")
     await runtime._send_overflow(_Message(), text)  # type: ignore[arg-type]
     assert "".join(sent) == text[len(head) :]
