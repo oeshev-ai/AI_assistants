@@ -133,9 +133,20 @@ def test_persona_menu_puts_video_under_image_model() -> None:
     buttons = [button for row in markup.inline_keyboard for button in row]
     labels = [button.text for button in buttons]
     callbacks = [button.callback_data for button in buttons]
-    image_at = labels.index("Модель изображений")
+    image_at = labels.index("Картинки")
     assert labels[image_at + 1] == "Видео"
     assert callbacks[callbacks.index("set_image_menu") + 1] == "video_menu"
+    assert [len(row) for row in markup.inline_keyboard[:4]] == [2, 2, 2, 2]
+    assert [button.text for row in markup.inline_keyboard[:4] for button in row] == [
+        "Иконка",
+        "Имя",
+        "Промпт",
+        "История",
+        "Текст",
+        "Картинки",
+        "Видео",
+        "Голос",
+    ]
     assert "Видео: 9:16, 10 с, 480p, со звуком" in text
 
 

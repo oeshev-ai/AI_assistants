@@ -375,7 +375,7 @@ class InMemoryAssistantStorage(AssistantStorage):
         self._check_open()
         bucket = self._bucket(chat_id)
         if profile_id not in bucket:
-            raise AssistantStorageError("Ассистент не найден.")
+            raise AssistantStorageError("Персона не найдена.")
         self._active[chat_id] = profile_id
         logger.info("Память: активный ассистент chat_id=%s id=%s", chat_id, profile_id)
 
@@ -398,10 +398,10 @@ class InMemoryAssistantStorage(AssistantStorage):
         bucket = self._bucket(chat_id)
         if profile_id == DEFAULT_ASSISTANT_ID:
             raise AssistantStorageError(
-                "Базового ассистента «Стандартный» удалить нельзя."
+                "Базовую персону «Стандартный» удалить нельзя."
             )
         if profile_id not in bucket:
-            raise AssistantStorageError("Ассистент не найден.")
+            raise AssistantStorageError("Персона не найдена.")
         del bucket[profile_id]
         if self._active.get(chat_id) == profile_id:
             self._active[chat_id] = DEFAULT_ASSISTANT_ID
@@ -464,7 +464,7 @@ class RedisAssistantStorage(AssistantStorage):
                 "Ошибка Redis при обновлении TTL профилей, chat_id=%s", chat_id
             )
             raise AssistantStorageError(
-                "Профили ассистентов временно недоступны."
+                "Профили персон временно недоступны."
             ) from exc
 
     async def _load(self, chat_id: int) -> tuple[dict[str, AssistantProfile], str]:
@@ -478,7 +478,7 @@ class RedisAssistantStorage(AssistantStorage):
         except RedisError as exc:
             logger.exception("Ошибка Redis при чтении профилей, chat_id=%s", chat_id)
             raise AssistantStorageError(
-                "Профили ассистентов временно недоступны."
+                "Профили персон временно недоступны."
             ) from exc
 
         profiles: dict[str, AssistantProfile] = {}
@@ -505,7 +505,7 @@ class RedisAssistantStorage(AssistantStorage):
                     chat_id,
                 )
                 raise AssistantStorageError(
-                    "Профили ассистентов временно недоступны."
+                    "Профили персон временно недоступны."
                 ) from exc
             logger.info(
                 "legacy_models_persisted",
@@ -525,7 +525,7 @@ class RedisAssistantStorage(AssistantStorage):
                     "Ошибка Redis при создании базового профиля, chat_id=%s", chat_id
                 )
                 raise AssistantStorageError(
-                    "Профили ассистентов временно недоступны."
+                    "Профили персон временно недоступны."
                 ) from exc
 
         active = active_raw if isinstance(active_raw, str) else ""
@@ -538,7 +538,7 @@ class RedisAssistantStorage(AssistantStorage):
                     "Ошибка Redis при записи активного профиля, chat_id=%s", chat_id
                 )
                 raise AssistantStorageError(
-                    "Профили ассистентов временно недоступны."
+                    "Профили персон временно недоступны."
                 ) from exc
         await self._touch(chat_id)
         return profiles, active
@@ -555,7 +555,7 @@ class RedisAssistantStorage(AssistantStorage):
         """Записывает активный id, если такой профиль уже сохранён."""
         profiles, _active = await self._load(chat_id)
         if profile_id not in profiles:
-            raise AssistantStorageError("Ассистент не найден.")
+            raise AssistantStorageError("Персона не найдена.")
         try:
             await self._redis.set(
                 self._active_key(chat_id), profile_id, ex=self._ttl_seconds
@@ -564,7 +564,7 @@ class RedisAssistantStorage(AssistantStorage):
         except RedisError as exc:
             logger.exception("Ошибка Redis при смене ассистента, chat_id=%s", chat_id)
             raise AssistantStorageError(
-                "Профили ассистентов временно недоступны."
+                "Профили персон временно недоступны."
             ) from exc
         logger.info("Redis: активный ассистент chat_id=%s id=%s", chat_id, profile_id)
 
@@ -581,7 +581,7 @@ class RedisAssistantStorage(AssistantStorage):
         except RedisError as exc:
             logger.exception("Ошибка Redis при сохранении профиля, chat_id=%s", chat_id)
             raise AssistantStorageError(
-                "Профили ассистентов временно недоступны."
+                "Профили персон временно недоступны."
             ) from exc
         logger.info("Redis: сохранён ассистент chat_id=%s id=%s", chat_id, profile.id)
 
@@ -595,10 +595,10 @@ class RedisAssistantStorage(AssistantStorage):
         profiles, active = await self._load(chat_id)
         if profile_id == DEFAULT_ASSISTANT_ID:
             raise AssistantStorageError(
-                "Базового ассистента «Стандартный» удалить нельзя."
+                "Базовую персону «Стандартный» удалить нельзя."
             )
         if profile_id not in profiles:
-            raise AssistantStorageError("Ассистент не найден.")
+            raise AssistantStorageError("Персона не найдена.")
         try:
             await _redis_value(self._redis.hdel(self._hash_key(chat_id), profile_id))
             if active == profile_id:
@@ -611,7 +611,7 @@ class RedisAssistantStorage(AssistantStorage):
         except RedisError as exc:
             logger.exception("Ошибка Redis при удалении профиля, chat_id=%s", chat_id)
             raise AssistantStorageError(
-                "Профили ассистентов временно недоступны."
+                "Профили персон временно недоступны."
             ) from exc
         logger.info("Redis: удалён ассистент chat_id=%s id=%s", chat_id, profile_id)
 

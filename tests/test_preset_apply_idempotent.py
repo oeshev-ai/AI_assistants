@@ -182,7 +182,7 @@ async def test_apply_retries_same_id_when_activation_fails(
     async def flaky_set(saved_chat: int, profile_id: str) -> None:
         attempts["n"] += 1
         if attempts["n"] == 1:
-            raise AssistantStorageError("Профили ассистентов временно недоступны.")
+            raise AssistantStorageError("Профили персон временно недоступны.")
         await real_set(saved_chat, profile_id)
 
     monkeypatch.setattr(storage, "set_active_assistant", flaky_set)
@@ -213,7 +213,7 @@ async def test_apply_retries_same_id_when_activation_fails(
     assert [item.id for item in saved] == [state.data["flow_id"]]
     assert saved[0].name == preset.name
     query.answer.assert_awaited_with(
-        "Профили ассистентов временно недоступны.", show_alert=True
+        "Профили персон временно недоступны.", show_alert=True
     )
 
     await on_preset_apply(

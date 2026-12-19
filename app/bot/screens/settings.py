@@ -257,7 +257,7 @@ def _model_picker_parts(
             ]
         )
         text = (
-            f"Модель картинок ассистента «{profile.name}»:\n"
+            f"Модель изображений персоны «{profile.name}»:\n"
             f"{current}\n"
             f"Размер: {shown_size}\n"
             f"{background_line}"
@@ -363,7 +363,7 @@ def _model_picker_parts(
         done=f"picker:done:{profile.id}",
     )
     text = (
-        f"Текстовая модель ассистента «{profile.name}»:\n{current}\n\n"
+        f"Текстовая модель персоны «{profile.name}»:\n{current}\n\n"
         f"Выберите модель:\n\n{M._hints_block(AVAILABLE_TEXT_MODELS, text_model)}"
     )
     return M._fit_screen(text), keyboard
@@ -469,48 +469,42 @@ def _settings_persona_view(
     )
     text = M._fit_screen("\n".join(lines))
     rows: list[list[InlineKeyboardButton]] = [
-        [InlineKeyboardButton(text="Иконка", callback_data="asst_icon_menu")],
         [
+            InlineKeyboardButton(text="Иконка", callback_data="asst_icon_menu"),
             InlineKeyboardButton(
                 text="Имя",
                 callback_data=f"asst_rename:{profile.id}",
-            )
+            ),
         ],
         [
             InlineKeyboardButton(
                 text="Промпт",
                 callback_data=f"asst_edit:{profile.id}",
-            )
-        ],
-        [
+            ),
             InlineKeyboardButton(
                 text="История",
                 callback_data=f"history_menu:{profile.id}",
-            )
+            ),
         ],
         [
             InlineKeyboardButton(
-                text="Текстовая модель",
+                text="Текст",
                 callback_data="set_text_menu",
-            )
-        ],
-        [
+            ),
             InlineKeyboardButton(
-                text="Модель изображений",
+                text="Картинки",
                 callback_data="set_image_menu",
-            )
+            ),
         ],
         [
             InlineKeyboardButton(
                 text="Видео",
                 callback_data="video_menu",
-            )
-        ],
-        [
+            ),
             InlineKeyboardButton(
-                text="Голосовой ответ",
+                text="Голос",
                 callback_data="voice_menu",
-            )
+            ),
         ],
     ]
     if profile.id != DEFAULT_ASSISTANT_ID:
