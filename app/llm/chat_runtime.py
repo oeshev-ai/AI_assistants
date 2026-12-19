@@ -1100,6 +1100,10 @@ class ChatRuntimeMixin(ProviderTransportMixin):
 
         if not get_settings().memory_enabled:
             return
+        from app.infra.demo_pass import is_demo_user
+
+        if is_demo_user():
+            return
         from app.memory.retrieve import load_memory_block
 
         query = _last_user_text(messages)

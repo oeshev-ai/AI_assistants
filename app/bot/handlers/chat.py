@@ -133,6 +133,10 @@ async def handle_voice(
     voice = message.voice
     if voice is None:
         return
+    from app.bot.middleware import reject_demo_media
+
+    if await reject_demo_media(message):
+        return
     if await R._reject_if_busy(message, state):
         return
     if voice.duration > MAX_VOICE_DURATION_SECONDS:

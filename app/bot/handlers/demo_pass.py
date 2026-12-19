@@ -1,0 +1,104 @@
+"""Выдача demo pass по кнопке. user_id берётся из события, не из payload."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+
+import structlog
+from aiogram.types import CallbackQuery, User
+
+from app.bot.screens.demo_pass import (
+    demo_active_text,
+    demo_allowlist_text,
+    demo_cap_text,
+    demo_cooldown_text,
+    demo_granted_text,
+    demo_unavailable_text,
+)
+from app.infra.access import is_user_allowed, parse_allowed_user_ids
+from app.infra.demo_pass import demo_pass_enabled, demo_pass_store
+from app.infra.metrics import note_demo_pass_denied, note_demo_pass_issued
+from app.infra.settings import get_settings
+
+logger = structlog.get_logger("bot.demo_pass")
+
+_LEAD_TIMEOUT_SECONDS = 5.0
+
+
+def _username_of(user: User | None) -> str:
+    if user is None:
+        return ""
+    return (user.username or "").strip()
+
+
+async def on_demo_pass_request(query: CallbackQuery) -> None:
+    """Кнопка «Демо-доступ». Allowlist-пользователю pass не выдаётся."""
+    user = query.from_user
+    user_id = user.id if user is not None else None
+    if user_id is None:
+        await query.answer()
+        return
+    if not demo_pass_enabled():
+        await query.answer("Демо-доступ выключен.", show_alert=True)
+        return
+    allowed = parse_allowed_user_ids()
+    if allowed and is_user_allowed(user_id, allowed):
+        await query.answer()
+        if query.message is not None:
+            await query.message.answer(demo_allowlist_text())
+        return
+
+    result = await demo_pass_store.issue(user_id)
+    if result == "ok":
+        note_demo_pass_issued()
+        logger.info("demo_pass_issued", platform="telegram")
+        state = await demo_pass_store.state(user_id)
+        await query.answer()
+        if query.message is not None:
+            await query.message.answer(demo_granted_text(state))
+        await _notify_lead(query, user_id, user)
+        return
+
+    note_demo_pass_denied(result)
+    logger.info("demo_pass_denied", reason=result)
+    if result == "active":
+        state = await demo_pass_store.state(user_id)
+        text = demo_active_text(state) if state is not None else demo_unavailable_text()
+    elif result == "cooldown":
+        text = demo_cooldown_text()
+    elif result == "global_cap":
+        text = demo_cap_text()
+    else:
+        text = demo_unavailable_text()
+    await query.answer()
+    if query.message is not None:
+        await query.message.answer(text)
+
+
+async def _notify_lead(query: CallbackQuery, user_id: int, user: User | None) -> None:
+    """Лид админу. Сбой не роняет выдачу и не ретраится."""
+    chat_id = get_settings().demo_lead_notify_chat_id
+    if chat_id is None:
+        return
+    bot = query.bot
+    if bot is None:
+        logger.warning("demo_lead_notify_failed", reason="no_bot")
+        return
+    stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    username = _username_of(user)
+    handle = f"@{username}" if username else "без username"
+    text = (
+        "Демо-доступ выдан\n"
+        f"id: {user_id}\n"
+        f"username: {handle}\n"
+        "площадка: telegram\n"
+        f"время: {stamp}"
+    )
+    try:
+        await asyncio.wait_for(
+            bot.send_message(chat_id, text),
+            timeout=_LEAD_TIMEOUT_SECONDS,
+        )
+    except Exception:
+        logger.warning("demo_lead_notify_failed")

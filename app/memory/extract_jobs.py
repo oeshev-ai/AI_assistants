@@ -46,6 +46,10 @@ def schedule_turn_extract(
     store = _store
     if store is None or not settings.memory_enabled or not settings.memory_auto_extract:
         return
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        return
     dialogue = recent_dialogue(messages, answer)
     if not dialogue:
         return

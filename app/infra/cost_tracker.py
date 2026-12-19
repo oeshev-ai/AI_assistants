@@ -25,6 +25,20 @@ logger = structlog.get_logger("cost_tracker")
 _billing_user_id: ContextVar[int | None] = ContextVar("billing_user_id", default=None)
 
 
+def _demo_billing() -> bool:
+    from app.infra.demo_pass import is_demo_user
+
+    return is_demo_user()
+
+
+def _seconds_until_utc_midnight() -> int:
+    now = datetime.now(UTC)
+    tomorrow = (now + timedelta(days=1)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return max(1, int((tomorrow - now).total_seconds()))
+
+
 @dataclass(frozen=True, slots=True)
 class BudgetHold:
     """Сумма резерва и день UTC, на который она легла в Redis."""
@@ -44,6 +58,10 @@ _budget_holds: ContextVar[tuple[BudgetHold, ...]] = ContextVar(
 _RESERVE_LUA = """
 local estimated = tonumber(ARGV[3])
 local ttl = tonumber(ARGV[4])
+local user_ttl = tonumber(ARGV[6])
+if user_ttl == nil or user_ttl <= 0 then
+  user_ttl = ttl
+end
 local global_budget = tonumber(ARGV[1])
 local user_budget = tonumber(ARGV[2])
 local has_user = tonumber(ARGV[5])
@@ -65,7 +83,7 @@ if global_budget > 0 then
 end
 if user_budget > 0 and has_user == 1 then
   redis.call('INCRBYFLOAT', KEYS[2], estimated)
-  redis.call('EXPIRE', KEYS[2], ttl)
+  redis.call('EXPIRE', KEYS[2], user_ttl)
 end
 return 1
 """
@@ -428,6 +446,21 @@ class CostTracker:
         """Дневной потолок пользователя. Читается из окружения при обращении."""
         return get_settings().llm_user_daily_budget_usd
 
+    def _active_user_budget(self) -> float:
+        if _demo_billing():
+            return get_settings().demo_user_daily_budget_usd
+        return self.user_daily_budget
+
+    def _user_spend_key(self, user_id: int, day: str) -> str:
+        if _demo_billing():
+            return f"demo:budget:{user_id}:{day}"
+        return f"cost:user:{user_id}:day:{day}"
+
+    def _user_ttl_seconds(self) -> int:
+        if _demo_billing():
+            return _seconds_until_utc_midnight()
+        return 3 * 86400
+
     def attach_redis(self, redis_client: Any | None) -> None:
         self._redis = redis_client
         if redis_client is not None:
@@ -565,15 +598,16 @@ class CostTracker:
         """
         if estimated <= 0:
             return
-        if self.daily_budget <= 0 and self.user_daily_budget <= 0:
+        user_budget = self._active_user_budget()
+        if self.daily_budget <= 0 and user_budget <= 0:
             return
         if user_id is None:
             user_id = get_billing_user()
         day = self._day_key()
         day_key = f"cost:day:{day}"
         user_key = (
-            f"cost:user:{user_id}:day:{day}"
-            if user_id is not None and self.user_daily_budget > 0
+            self._user_spend_key(user_id, day)
+            if user_id is not None and user_budget > 0
             else ""
         )
         ok = await self._reserve(
@@ -581,6 +615,8 @@ class CostTracker:
             user_key=user_key,
             estimated=estimated,
             ttl_seconds=3 * 86400,
+            user_budget=user_budget,
+            user_ttl_seconds=self._user_ttl_seconds(),
         )
         if not ok:
             if self.daily_budget > 0:
@@ -598,9 +634,13 @@ class CostTracker:
             logger.warning(
                 "user_budget_exceeded",
                 user_id=user_id,
-                budget=self.user_daily_budget,
+                budget=user_budget,
                 estimated=estimated,
             )
+            if _demo_billing():
+                raise BudgetExceededError(
+                    "⚠️ Демо-лимит расходов на сегодня исчерпан. Попробуйте завтра."
+                )
             raise BudgetExceededError(
                 "⚠️ Ваш дневной лимит запросов к LLM исчерпан. Попробуйте завтра."
             )
@@ -636,7 +676,7 @@ class CostTracker:
     ) -> tuple[float, float, bool]:
         """Redis deltas that drop a hold without charging spend."""
         day_delta = -reserved if self.daily_budget > 0 else 0.0
-        has_user = user_id is not None and self.user_daily_budget > 0
+        has_user = user_id is not None and self._active_user_budget() > 0
         user_delta = -reserved if has_user else 0.0
         return day_delta, user_delta, has_user
 
@@ -653,6 +693,11 @@ class CostTracker:
         else:
             day_delta = amount_usd
         # User spend is always tracked when user_id is set (metrics / per-user keys).
+        # Demo spend stays on demo:budget and does not touch cost:user.
+        if _demo_billing():
+            has_user = user_id is not None and self._active_user_budget() > 0
+            user_delta = (amount_usd - take) if has_user else 0.0
+            return day_delta, user_delta, has_user
         has_user = user_id is not None
         if user_id is not None and self.user_daily_budget > 0:
             user_delta = amount_usd - take
@@ -716,6 +761,10 @@ class CostTracker:
             )
         _budget_holds.set(kept)
         LLM_SPEND_USD.labels(kind=kind).inc(amount_usd)
+        if _demo_billing():
+            from app.infra.metrics import note_demo_spend
+
+            note_demo_spend(amount_usd)
         LLM_COST_USD.labels(
             kind=kind,
             provider=provider or "unknown",
@@ -762,13 +811,14 @@ class CostTracker:
     ) -> None:
         if day_delta == 0 and (not has_user or user_delta == 0):
             return
-        user_key = f"cost:user:{user_id}:day:{day}" if user_id is not None else ""
+        user_key = self._user_spend_key(user_id, day) if user_id is not None else ""
         await self._settle(
             day_key=f"cost:day:{day}",
             user_key=user_key if has_user else "",
             day_delta=day_delta,
             user_delta=user_delta,
             ttl_seconds=3 * 86400,
+            user_ttl_seconds=self._user_ttl_seconds(),
         )
 
     async def _refresh_remaining_gauge(self) -> None:
@@ -785,8 +835,10 @@ class CostTracker:
         day_delta: float,
         user_delta: float,
         ttl_seconds: int,
+        user_ttl_seconds: int | None = None,
     ) -> None:
         """Apply day/user spend deltas in one MULTI/EXEC (or under the memory lock)."""
+        user_ttl = ttl_seconds if user_ttl_seconds is None else user_ttl_seconds
         if self._redis is not None:
             try:
                 pipe = self._redis.pipeline(transaction=True)
@@ -795,7 +847,7 @@ class CostTracker:
                     pipe.expire(day_key, ttl_seconds)
                 if user_key and user_delta != 0:
                     pipe.incrbyfloat(user_key, user_delta)
-                    pipe.expire(user_key, ttl_seconds)
+                    pipe.expire(user_key, user_ttl)
                 if day_delta != 0 or (user_key and user_delta != 0):
                     await pipe.execute()
                 return
@@ -833,7 +885,8 @@ class CostTracker:
         stale = [
             key
             for key in self._memory
-            if key.startswith("cost:") and key.rsplit(":", 1)[-1] < cutoff_day
+            if (key.startswith("cost:") or key.startswith("demo:budget:"))
+            and key.rsplit(":", 1)[-1] < cutoff_day
         ]
         for key in stale:
             self._memory.pop(key, None)
@@ -845,7 +898,11 @@ class CostTracker:
         user_key: str,
         estimated: float,
         ttl_seconds: int,
+        user_budget: float | None = None,
+        user_ttl_seconds: int | None = None,
     ) -> bool:
+        cap = self.user_daily_budget if user_budget is None else user_budget
+        user_ttl = ttl_seconds if user_ttl_seconds is None else user_ttl_seconds
         if self._redis is not None:
             try:
                 has_user = 1 if user_key else 0
@@ -855,10 +912,11 @@ class CostTracker:
                     day_key,
                     user_key or day_key,
                     self.daily_budget,
-                    self.user_daily_budget if user_key else 0.0,
+                    cap if user_key else 0.0,
                     estimated,
                     ttl_seconds,
                     has_user,
+                    user_ttl,
                 )
                 return int(result) == 1
             except Exception as exc:
@@ -881,15 +939,15 @@ class CostTracker:
                 spent = float(self._memory.get(day_key, 0.0))
                 if spent + estimated > self.daily_budget:
                     return False
-            if user_key and self.user_daily_budget > 0:
+            if user_key and cap > 0:
                 uspent = float(self._memory.get(user_key, 0.0))
-                if uspent + estimated > self.user_daily_budget:
+                if uspent + estimated > cap:
                     return False
             if self.daily_budget > 0:
                 self._memory[day_key] = (
                     float(self._memory.get(day_key, 0.0)) + estimated
                 )
-            if user_key and self.user_daily_budget > 0:
+            if user_key and cap > 0:
                 self._memory[user_key] = (
                     float(self._memory.get(user_key, 0.0)) + estimated
                 )

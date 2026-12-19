@@ -97,7 +97,13 @@ class ToolRegistry:
         return self._tools.get(name)
 
     def schema(self) -> list[dict[str, Any]]:
-        return [tool.to_openai_format() for tool in self._tools.values()]
+        from app.infra.demo_pass import tool_allowed_for_turn
+
+        return [
+            tool.to_openai_format()
+            for tool in self._tools.values()
+            if tool_allowed_for_turn(tool.name)
+        ]
 
     def names(self) -> list[str]:
         return list(self._tools)
@@ -187,8 +193,10 @@ class ToolRegistry:
                 f"Аргументы инструмента {name} не являются JSON-объектом."
             )
 
+        from app.infra.demo_pass import tool_allowed_for_turn
+
         tool = self._tools.get(name)
-        if tool is None:
+        if tool is None or not tool_allowed_for_turn(name):
             logger.error("Неизвестный инструмент: %s", name)
             return error_json(f"Неизвестный инструмент: {name}")
 

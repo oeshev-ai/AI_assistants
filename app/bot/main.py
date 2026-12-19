@@ -48,7 +48,7 @@ from app.bot.constants import (
     start_metrics_server,
 )
 from app.bot.handlers import _register_handlers
-from app.bot.middleware import AllowlistMiddleware
+from app.bot.middleware import AllowlistMiddleware, DemoLimitMiddleware
 from app.infra.access import (
     is_production,
     parse_allowed_user_ids,
@@ -228,6 +228,9 @@ async def on_startup(dispatcher: Dispatcher, bot: Bot) -> None:
     rate_limiter.attach_redis(shared_redis)
     cost_tracker.attach_redis(shared_redis)
     cost_tracker.require_llm_budgets_configured()
+    from app.infra.demo_pass import demo_pass_store
+
+    demo_pass_store.attach_redis(shared_redis)
     from app.bot.album import get_album_hub
 
     get_album_hub().attach_redis(shared_redis)
@@ -561,6 +564,9 @@ async def main() -> None:
     configure_logging()
     require_valid_settings()
     require_redis_password()
+    from app.infra.demo_pass import require_demo_pass_configured
+
+    require_demo_pass_configured()
     init_sentry()
     warn_polza_user_hash_secret()
     token = get_settings().telegram_bot_token
@@ -583,8 +589,11 @@ async def main() -> None:
             raise SystemExit(1)
         logger.info("allowlist_disabled", mode="allow_all")
     allowlist = AllowlistMiddleware(allowed_ids)
+    demo_limit = DemoLimitMiddleware()
     dispatcher.message.middleware(allowlist)
     dispatcher.callback_query.middleware(allowlist)
+    dispatcher.message.middleware(demo_limit)
+    dispatcher.callback_query.middleware(demo_limit)
     dispatcher.startup.register(on_startup)
     dispatcher.shutdown.register(on_shutdown)
     _register_handlers(dispatcher)

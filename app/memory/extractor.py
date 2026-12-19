@@ -236,6 +236,10 @@ async def remember_explicit(
     text: str,
 ) -> str:
     """Прямая запись без экстрактора. Дубль — «Уже помню»."""
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        return "invalid"
     if _rejected_fact(text):
         return "invalid"
     settings = get_settings()

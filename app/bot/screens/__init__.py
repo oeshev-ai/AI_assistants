@@ -7,6 +7,10 @@ from app.bot.screens.assistants import (
     _assistants_markup,
     _assistants_text,
 )
+from app.bot.screens.demo_pass import (
+    DEMO_SETTINGS_TEXT,
+    demo_request_markup,
+)
 from app.bot.screens.draft import (
     _draft_models_keyboard,
     _draft_models_text,
@@ -35,6 +39,7 @@ from app.bot.screens.settings import (
 from app.bot.screens.topics import _topics_keyboard, _topics_markup, _topics_text
 
 __all__ = [
+    "DEMO_SETTINGS_TEXT",
     "_assistants_keyboard",
     "_assistants_markup",
     "_assistants_text",
@@ -58,4 +63,5 @@ __all__ = [
     "_topics_keyboard",
     "_topics_markup",
     "_topics_text",
+    "demo_request_markup",
 ]

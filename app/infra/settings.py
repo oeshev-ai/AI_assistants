@@ -678,6 +678,54 @@ class Settings:
         return _optional_float("LLM_USER_DAILY_BUDGET_USD", 0.0)
 
     @property
+    def demo_pass_enabled(self) -> bool:
+        return _strict_flag("DEMO_PASS_ENABLED", False)
+
+    @property
+    def demo_pass_ttl_seconds(self) -> int:
+        return _positive_int("DEMO_PASS_TTL_SECONDS", 1800)
+
+    @property
+    def demo_pass_messages(self) -> int:
+        return _positive_int("DEMO_PASS_MESSAGES", 20)
+
+    @property
+    def demo_pass_cooldown_seconds(self) -> int:
+        return _positive_int("DEMO_PASS_COOLDOWN_SECONDS", 86400)
+
+    @property
+    def demo_pass_max_issues_per_hour(self) -> int:
+        return _non_negative_int("DEMO_PASS_MAX_ISSUES_PER_HOUR", 50)
+
+    @property
+    def demo_user_daily_budget_usd(self) -> float:
+        return _optional_float("DEMO_USER_DAILY_BUDGET_USD", 0.20)
+
+    @property
+    def demo_text_rate_limit(self) -> int:
+        return _int_at_least("DEMO_TEXT_RATE_LIMIT", 5, 1)
+
+    @property
+    def demo_text_rate_window_sec(self) -> int:
+        return _int_at_least("DEMO_TEXT_RATE_WINDOW_SEC", 60, 1)
+
+    @property
+    def demo_lead_notify_chat_id(self) -> int | None:
+        raw = _stripped("DEMO_LEAD_NOTIFY_CHAT_ID")
+        if not raw:
+            return None
+        try:
+            return int(raw)
+        except ValueError as exc:
+            raise ValueError(
+                f"DEMO_LEAD_NOTIFY_CHAT_ID={raw!r} не целое число"
+            ) from exc
+
+    @property
+    def demo_persona_id(self) -> str:
+        return _stripped("DEMO_PERSONA_ID", "helper") or "helper"
+
+    @property
     def memory_enabled(self) -> bool:
         return _strict_flag("MEMORY_ENABLED", False)
 

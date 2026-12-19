@@ -12,6 +12,7 @@
 - `provider_fallback_total{from,to,reason}` — уход на запасной провайдер.
 - `api_calls_total`, `api_latency_seconds`, `errors_total` — внешние вызовы, метка `service` равна id провайдера (`polza` или `proxyapi`).
 - `message_processing_seconds`, `active_users`.
+- `demo_pass_issued_total`, `demo_pass_denied_total{reason}`, `demo_turns_total`, `demo_spend_usd_total` — выдача демо, отказы, ходы и расход.
 - `redis_memory_bytes{role}` — `used_memory`. `state` — чаты и лимиты, `queue` — медиа очереди.
 - `redis_maxmemory_bytes{role}` — потолок из `INFO memory`. Алерт заполнения: `redis_memory_bytes / redis_maxmemory_bytes > 0.8` при `redis_maxmemory_bytes > 0`.
 - `arq_enqueue_failed_total{task}` — очередь не приняла задачу до платного вызова. `increase(...[5m]) > 0`.

@@ -276,6 +276,44 @@ RATE_LIMIT_DENIED = Counter(
     ["kind", "tier"],
 )
 
+DEMO_PASS_ISSUED = Counter(
+    "demo_pass_issued_total",
+    "Demo passes issued",
+)
+
+DEMO_PASS_DENIED = Counter(
+    "demo_pass_denied_total",
+    "Demo pass requests or turns denied",
+    ["reason"],
+)
+
+DEMO_TURNS = Counter(
+    "demo_turns_total",
+    "Demo turns that consumed a pass message",
+)
+
+DEMO_SPEND_USD = Counter(
+    "demo_spend_usd_total",
+    "Estimated demo LLM spend in USD",
+)
+
+
+def note_demo_pass_issued() -> None:
+    DEMO_PASS_ISSUED.inc()
+
+
+def note_demo_pass_denied(reason: str) -> None:
+    DEMO_PASS_DENIED.labels(reason=reason or "unknown").inc()
+
+
+def note_demo_turn() -> None:
+    DEMO_TURNS.inc()
+
+
+def note_demo_spend(amount_usd: float) -> None:
+    if amount_usd > 0:
+        DEMO_SPEND_USD.inc(amount_usd)
+
 
 def note_input_trim(stage: str) -> None:
     """``input_trim_total{stage}``: preflight, round или reactive."""

@@ -107,6 +107,10 @@ async def handle_audio(
     audio = message.audio
     if audio is None:
         return
+    from app.bot.middleware import reject_demo_media
+
+    if await reject_demo_media(message):
+        return
     if await R._reject_if_busy(message, state):
         return
     user_id = message.from_user.id if message.from_user else message.chat.id
@@ -162,6 +166,10 @@ async def handle_video_file(
     """Видео / video_note → персона; STT через tool после извлечения аудио."""
     video = message.video or message.video_note
     if video is None:
+        return
+    from app.bot.middleware import reject_demo_media
+
+    if await reject_demo_media(message):
         return
     if await R._reject_if_busy(message, state):
         return
@@ -225,6 +233,10 @@ async def handle_photo(
     """
     if not message.photo:
         return
+    from app.bot.middleware import reject_demo_media
+
+    if await reject_demo_media(message):
+        return
     from app.bot.states import MemoryFileSG
 
     if state is not None and await state.get_state() == MemoryFileSG.upload.state:
@@ -285,6 +297,10 @@ async def handle_document(
     memory_files: object | None = None,
 ) -> None:
     """Документ: картинка/PDF через Vision; аудио/видео — в media pipeline персоны."""
+    from app.bot.middleware import reject_demo_media
+
+    if await reject_demo_media(message):
+        return
     from app.bot.states import MemoryFileSG
 
     if state is not None and await state.get_state() == MemoryFileSG.upload.state:

@@ -107,6 +107,9 @@ async def startup(ctx: dict[str, Any]) -> None:
     _prepare_worker_process()
     require_valid_settings()
     require_redis_password()
+    from app.infra.demo_pass import require_demo_pass_configured
+
+    require_demo_pass_configured()
 
     try:
         validate_arq_image_timeout()

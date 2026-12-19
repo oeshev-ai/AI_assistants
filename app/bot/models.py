@@ -42,13 +42,20 @@ def _history_limit(profile: AssistantProfile) -> int:
     """Длина истории персоны или ``MAX_HISTORY_LENGTH``, если персона молчит."""
     custom = getattr(profile, "history_length", None)
     if custom is not None:
-        return int(custom)
-    raw = str(get_settings().max_history_length).strip() or "20"
-    try:
-        value = int(raw)
-    except ValueError:
-        return 20
-    return value if value >= 1 else 20
+        value = int(custom)
+    else:
+        raw = str(get_settings().max_history_length).strip() or "20"
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 20
+        if value < 1:
+            value = 20
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        return min(value, 10)
+    return value
 
 
 def _text_model_of(

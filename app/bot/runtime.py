@@ -153,8 +153,23 @@ from app.storage.s3_storage import (
 )
 
 
+def _demo_profile() -> AssistantProfile:
+    """Фиксированная персона демо. В хранилище пользователя не пишется."""
+    from app.storage.assistant_presets import get_preset, preset_profile
+
+    preset = get_preset(get_settings().demo_persona_id)
+    if preset is None:
+        raise AssistantStorageError("Демо-персона не найдена.")
+    profile = preset_profile(preset, ())
+    return profile.model_copy(update={"id": preset.id, "voice_mode": "off"})
+
+
 async def _active_profile(chat_id: int, storage: AssistantStorage) -> AssistantProfile:
     """Возвращает активную персону. Пустой чат получает «Стандартный»."""
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        return _demo_profile()
     profile = await storage.get_active_assistant(chat_id)
     if profile is None:
         raise AssistantStorageError("Активный ассистент не найден.")
@@ -1713,6 +1728,10 @@ async def _save_chat_memory(
     fact = explicit_memory_text(user_text)
     if fact is None or not get_settings().memory_enabled:
         return
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        return
     store = current_fact_store()
     if store is None:
         return
@@ -1789,6 +1808,33 @@ async def _process_user_message_locked(
         except BudgetExceededError as exc:
             await message.answer(exc.message)
             return
+        demo_left: int | None = None
+        from app.infra.demo_pass import is_demo_user
+
+        if is_demo_user():
+            from app.bot.screens.demo_pass import demo_refusal_text, demo_request_markup
+            from app.infra.demo_pass import demo_pass_store
+            from app.infra.metrics import note_demo_pass_denied, note_demo_turn
+
+            demo_left = await demo_pass_store.consume(user_id)
+            if demo_left is None:
+                await cost_tracker.release_reservation(user_id)
+                cooldown = await demo_pass_store.cooldown_active(user_id)
+                pass_state = await demo_pass_store.state(user_id)
+                reason = "exhausted" if pass_state is not None else "expired"
+                note_demo_pass_denied(reason)
+                await message.answer(
+                    demo_refusal_text(
+                        reason=reason,
+                        remaining=(
+                            None if pass_state is None else pass_state.messages_left
+                        ),
+                        cooldown=cooldown,
+                    ),
+                    reply_markup=demo_request_markup(offer_button=not cooldown),
+                )
+                return
+            note_demo_turn()
         try:
             profile = await _active_profile(chat_id, assistant_storage)
             topic_id = await _active_topic(chat_id, profile.id, topic_storage)
@@ -1827,7 +1873,12 @@ async def _process_user_message_locked(
         )
         keep = _KEEP_OUTGOING.set(True)
         if status is None:
-            status = await message.answer("Готовлю ответ…")
+            ready = "Готовлю ответ…"
+            if demo_left is not None:
+                from app.bot.screens.demo_pass import demo_status_suffix
+
+                ready = f"{ready} {demo_status_suffix(demo_left)}"
+            status = await message.answer(ready)
         parts: list[str] = []
         notices: list[str] = []
         tool_names: list[str] = []
@@ -1940,7 +1991,11 @@ async def _process_user_message_locked(
             from app.memory.extract_jobs import schedule_turn_extract
 
             schedule_turn_extract(assistant, user_id, history_copy, answer)
-            if answer and M._should_send_voice_reply(profile, input_kind):
+            if (
+                answer
+                and M._should_send_voice_reply(profile, input_kind)
+                and not is_demo_user()
+            ):
                 await _send_voice_reply(message, assistant, profile, answer)
         except (AssistAIError, httpx.TimeoutException) as exc:
             await _send_extracted_images(message, scope.images, profile)
@@ -2552,6 +2607,13 @@ async def _process_vision_message_locked(
     keep: Token[bool] | None = None
     media_token: Token[list[UserMedia] | None] | None = None
     set_billing_user(user_id)
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.bot.middleware import reject_demo_media
+
+        await reject_demo_media(message)
+        return
     try:
         try:
             await cost_tracker.check_budget(
@@ -2712,7 +2774,11 @@ async def _process_vision_message_locked(
             from app.memory.extract_jobs import schedule_turn_extract
 
             schedule_turn_extract(assistant, user_id, history_copy, answer)
-            if answer and M._should_send_voice_reply(profile, "text"):
+            if (
+                answer
+                and M._should_send_voice_reply(profile, "text")
+                and not is_demo_user()
+            ):
                 await _send_voice_reply(message, assistant, profile, answer)
         except (AssistAIError, httpx.TimeoutException) as exc:
             await _send_extracted_images(message, scope.images, profile)
@@ -3412,6 +3478,26 @@ async def _open_settings(
     state: FSMContext,
 ) -> None:
     """Открывает или обновляет корневой экран /settings."""
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.bot.constants import InlineKeyboardButton, InlineKeyboardMarkup
+        from app.bot.screens.demo_pass import DEMO_SETTINGS_TEXT
+
+        markup = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(
+                        text="Готово",
+                        callback_data="settings:close",
+                    )
+                ]
+            ]
+        )
+        await _upsert_screen(
+            message, state, _SCREEN_SETTINGS, DEMO_SETTINGS_TEXT, markup
+        )
+        return
     try:
         profile = await _active_profile(message.chat.id, assistant_storage)
     except AssistantStorageError:

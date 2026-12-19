@@ -71,6 +71,10 @@ async def open_memory(
 ) -> bool:
     """Меню памяти. Выключено — экран не открываем."""
     del page, user_id
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        return False
     if not _ready(memory_store) or memory_store is None:
         return False
     text, markup = screens._memory_home_markup()

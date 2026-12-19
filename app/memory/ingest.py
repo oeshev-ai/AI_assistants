@@ -368,6 +368,11 @@ async def ingest_file_task(
     from app.memory.embeddings import MemoryEmbeddings
 
     set_billing_user(user_id)
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        logger.info("memory_ingest_skipped_demo", file_id=file_id)
+        return {"status": "rejected", "error_code": "demo"}
     store = ctx.get("memory_files") or current_file_store()
     storage = ctx.get("s3")
     assistant = ctx.get("assistant")

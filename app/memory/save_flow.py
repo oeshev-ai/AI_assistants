@@ -112,6 +112,10 @@ async def accept_save(
     settings = get_settings()
     if not settings.memory_enabled:
         return "Память выключена."
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        return "В демо память недоступна: факты и файлы не сохраняются."
     offer = peek_offer(token, now=now)
     if offer is None:
         return "Кнопка устарела. Пришлите файл ещё раз."

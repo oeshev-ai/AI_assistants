@@ -49,6 +49,7 @@ from app.bot.handlers.commands import (
     cmd_start,
     cmd_unknown,
 )
+from app.bot.handlers.demo_pass import on_demo_pass_request
 from app.bot.handlers.media import (
     handle_audio,
     handle_document,
@@ -144,6 +145,9 @@ def _register_handlers(dispatcher: Dispatcher) -> None:
     dispatcher.message.middleware(R._CleanChat())
     dispatcher.callback_query.middleware(R._CleanChat())
     dispatcher.message.middleware(_CommandLeavesWizard())
+    dispatcher.callback_query.register(
+        on_demo_pass_request, F.data == "demo_pass:request"
+    )
     dispatcher.message.register(cmd_start, CommandStart())
     dispatcher.message.register(cmd_help, Command("help"))
     dispatcher.message.register(cmd_cancel, Command("cancel"))
