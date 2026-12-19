@@ -172,7 +172,7 @@ async def _active_profile(chat_id: int, storage: AssistantStorage) -> AssistantP
         return _demo_profile()
     profile = await storage.get_active_assistant(chat_id)
     if profile is None:
-        raise AssistantStorageError("Активный ассистент не найден.")
+        raise AssistantStorageError("Активная персона не найдена.")
     return profile
 
 
@@ -3572,7 +3572,7 @@ async def _profile_for_ui(
         return None
     profile = next((item for item in profiles if item.id == assistant_id), None)
     if profile is None:
-        await query.answer("Ассистент не найден", show_alert=True)
+        await query.answer("Персона не найдена", show_alert=True)
         return None
     return profile
 

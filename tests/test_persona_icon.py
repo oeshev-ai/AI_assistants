@@ -120,5 +120,5 @@ async def test_icon_click_without_stored_id_does_not_touch_active(
         item for item in await storage.list_assistants(chat_id) if item.id == alpha.id
     )
     assert saved.icon == "🤖"
-    query.answer.assert_awaited_with("Ассистент не найден", show_alert=True)
+    query.answer.assert_awaited_with("Персона не найдена", show_alert=True)
     runtime._return_to_settings.assert_not_awaited()

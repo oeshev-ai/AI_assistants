@@ -126,7 +126,7 @@ async def on_asst_rename_ask(
         return
     profile = next((item for item in profiles if item.id == profile_id), None)
     if profile is None:
-        await query.answer("Ассистент не найден", show_alert=True)
+        await query.answer("Персона не найдена", show_alert=True)
         return
     await state.set_state(EditAssistantSG.name)
     await state.update_data(
@@ -166,14 +166,14 @@ async def sg_edit_name(
     profile_id = data.get("id")
     if not isinstance(profile_id, str) or not profile_id:
         await R._reset_flow(state)
-        await message.answer("Ассистент не найден.")
+        await message.answer("Персона не найдена.")
         return
     try:
         profiles = await assistant_storage.list_assistants(message.chat.id)
         old = next((item for item in profiles if item.id == profile_id), None)
         if old is None:
             await R._reset_flow(state)
-            await message.answer("Ассистент не найден.")
+            await message.answer("Персона не найдена.")
             return
         updated = old.model_copy(update={"name": name})
         await assistant_storage.save_assistant(message.chat.id, updated)
@@ -215,7 +215,7 @@ async def on_asst_edit_ask(
         return
     profile = next((item for item in profiles if item.id == profile_id), None)
     if profile is None:
-        await query.answer("Ассистент не найден", show_alert=True)
+        await query.answer("Персона не найдена", show_alert=True)
         return
     await state.set_state(EditAssistantSG.prompt)
     await state.update_data(
@@ -228,7 +228,7 @@ async def on_asst_edit_ask(
     await query.answer()
     await R._edit_or_answer(
         query,
-        f"Промпт ассистента «{persona_label(profile.name, profile.icon)}»:\n\n"
+        f"Промпт персоны «{persona_label(profile.name, profile.icon)}»:\n\n"
         f"{profile.system_prompt}\n\n"
         f"Пришлите новый промпт (10–{MAX_MESSAGE_LENGTH} символов).",
         M._cancel_keyboard("settings:persona"),
@@ -265,14 +265,14 @@ async def sg_edit_prompt(
     profile_id = data.get("id")
     if not isinstance(profile_id, str) or not profile_id:
         await R._reset_flow(state)
-        await message.answer("Ассистент не найден.")
+        await message.answer("Персона не найдена.")
         return
     try:
         profiles = await assistant_storage.list_assistants(message.chat.id)
         old = next((item for item in profiles if item.id == profile_id), None)
         if old is None:
             await R._reset_flow(state)
-            await message.answer("Ассистент не найден.")
+            await message.answer("Персона не найдена.")
             return
         updated = old.model_copy(update={"system_prompt": prompt})
         await assistant_storage.save_assistant(message.chat.id, updated)
@@ -308,7 +308,7 @@ async def on_asst_del_ask(
         return
     profile_id = (query.data or "").removeprefix("asst:del_ask:")
     if profile_id == DEFAULT_ASSISTANT_ID:
-        await query.answer("Базового ассистента удалить нельзя.", show_alert=True)
+        await query.answer("Базовую персону удалить нельзя.", show_alert=True)
         return
     try:
         profiles = await assistant_storage.list_assistants(message.chat.id)
@@ -317,7 +317,7 @@ async def on_asst_del_ask(
         return
     profile = next((item for item in profiles if item.id == profile_id), None)
     if profile is None:
-        await query.answer("Ассистент не найден.", show_alert=True)
+        await query.answer("Персона не найдена.", show_alert=True)
         return
     await query.answer()
     await R._edit_inline(
@@ -576,7 +576,7 @@ async def on_asst_new_commit(
     # Меню уже на невидимом якоре: не вешаем его на текст, иначе удаление
     # подтверждения снова спрячет кнопки.
     label = persona_label(profile.name, profile.icon)
-    await message.answer(f"✅ Создан ассистент «{label}» ({profile.id}).")
+    await message.answer(f"✅ Создана персона «{label}» ({profile.id}).")
     await R._open_settings(message, assistant, assistant_storage, state)
 
 
@@ -630,13 +630,13 @@ async def on_set_persona_icon(
     data = await state.get_data()
     profile_id = data.get("id")
     if not isinstance(profile_id, str) or not profile_id:
-        await query.answer("Ассистент не найден", show_alert=True)
+        await query.answer("Персона не найдена", show_alert=True)
         return
     try:
         profiles = await assistant_storage.list_assistants(message.chat.id)
         profile = next((item for item in profiles if item.id == profile_id), None)
         if profile is None:
-            await query.answer("Ассистент не найден", show_alert=True)
+            await query.answer("Персона не найдена", show_alert=True)
             return
         updated = profile.model_copy(update={"icon": icon})
         await assistant_storage.save_assistant(message.chat.id, updated)
