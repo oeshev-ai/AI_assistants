@@ -15,7 +15,6 @@ from fakeredis import FakeAsyncRedis
 from app.bot.handlers.demo_pass import flush_lead_tasks, on_demo_pass_request
 from app.bot.handlers.media import handle_photo
 from app.bot.middleware import AllowlistMiddleware, DemoLimitMiddleware
-from app.bot.screens.demo_pass import DEMO_MEDIA_DENIED
 from app.infra.cost_tracker import BudgetExceededError, CostTracker, set_billing_user
 from app.infra.demo_pass import (
     DemoPassStore,
@@ -128,7 +127,8 @@ async def redis_client() -> Any:
 def demo_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DEMO_PASS_ENABLED", "1")
     monkeypatch.setenv("DEMO_PASS_TTL_SECONDS", "1800")
-    monkeypatch.setenv("DEMO_PASS_MESSAGES", "20")
+    monkeypatch.setenv("DEMO_PASS_MESSAGES", "0")
+    monkeypatch.setenv("DEMO_TOUR_LLM_MESSAGES", "3")
     monkeypatch.setenv("DEMO_PASS_COOLDOWN_SECONDS", "86400")
     monkeypatch.setenv("DEMO_PASS_MAX_ISSUES_PER_HOUR", "50")
     monkeypatch.setenv("DEMO_USER_DAILY_BUDGET_USD", "0.20")
@@ -152,7 +152,7 @@ async def test_issue_ok_creates_pass_with_ttl_and_counter(
     assert await store.issue(42) == "ok"
     state = await store.state(42)
     assert state is not None
-    assert state.messages_left == 20
+    assert state.messages_left == 3
     assert 0 < state.expires_in <= 1800
     assert await redis_client.ttl("demo:pass:42") > 0
     hour_key = f"demo:issues:{datetime.now(UTC).strftime('%Y%m%d%H')}"
@@ -189,8 +189,8 @@ async def test_concurrent_consume_exactly_twenty(
     assert await store.issue(3) == "ok"
     results = await asyncio.gather(*[store.consume(3) for _ in range(30)])
     successes = [item for item in results if item is not None]
-    assert len(successes) == 20
-    assert sorted(successes) == list(range(20))
+    assert len(successes) == 3
+    assert sorted(successes) == list(range(3))
     assert await store.consume(3) is None
     state = await store.state(3)
     assert state is not None
@@ -212,7 +212,7 @@ async def test_expiry_mid_turn_finishes_then_denies(
     tracker.attach_redis(redis_client)
     try:
         left = await store.consume(11)
-        assert left == 19
+        assert left == 2
         await tracker.check_budget(11, estimated=0.01)
         await redis_client.delete("demo:pass:11")
         await tracker.record(kind="chat", amount_usd=0.01, user_id=11)
@@ -343,8 +343,9 @@ async def test_demo_photo_and_voice_skip_upstream(demo_env: None) -> None:
                 state=None,  # type: ignore[arg-type]
             )
             assert router.calls.call_count == 0
-        assert photo.answers[0][0] == DEMO_MEDIA_DENIED
-        assert voice.answers[0][0] == DEMO_MEDIA_DENIED
+        assert "медиа" in photo.answers[0][0].casefold()
+        assert "медиа" in voice.answers[0][0].casefold()
+        assert "Полная версия" in photo.answers[0][0]
     finally:
         reset_demo_mode(token)
 
@@ -467,7 +468,7 @@ async def test_metrics_issue_deny_turn(redis_client: Any, demo_env: None) -> Non
     assert _counter(DEMO_PASS_ISSUED) == issued_before + 1
     store = demo_pass_store
     left = await store.consume(77)
-    assert left == 19
+    assert left == 2
     from app.infra.metrics import note_demo_turn
 
     note_demo_turn()
@@ -615,6 +616,9 @@ async def test_second_demo_user_blocked_by_global_cap(
 
     assert float(await redis_client.get(f"demo:global:{day}")) == pytest.approx(0.04)
     assert await redis_client.get(f"cost:day:{day}") is None
+    from app.infra.metrics import DEMO_GLOBAL_BUDGET_REMAINING
+
+    assert DEMO_GLOBAL_BUDGET_REMAINING._value.get() == pytest.approx(0.01)
 
 
 @pytest.mark.asyncio
@@ -630,7 +634,7 @@ async def test_exhausted_pass_skips_budget_reserve(
     store.attach_redis(redis_client)
     demo_pass_store.attach_redis(redis_client)
     assert await store.issue(41) == "ok"
-    for _ in range(20):
+    for _ in range(3):
         assert await store.consume(41) is not None
     assert await store.consume(41) is None
 
@@ -707,7 +711,7 @@ async def test_budget_refusal_restores_demo_quota(
 
     state = await store.state(42)
     assert state is not None
-    assert state.messages_left == 20
+    assert state.messages_left == 3
     assert message.answers
     assert "Демо-лимит" in message.answers[0][0]
 
@@ -748,12 +752,7 @@ async def test_deny_expired_when_pass_dies_after_exists(
 @pytest.mark.asyncio
 async def test_reply_menu_labels_are_denied_for_demo(demo_env: None) -> None:
     from app.bot import models as M
-    from app.bot.screens.demo_pass import (
-        DEMO_PERSONA_DENIED,
-        DEMO_TOPIC_DENIED,
-        MENU_ASSISTANTS,
-        MENU_TOPICS,
-    )
+    from app.bot.screens.demo_pass import MENU_ASSISTANTS, MENU_TOPICS
 
     markup = M._reply_menu("Помощник", "Общая")
     labels = [button.text for row in markup.keyboard for button in row]
@@ -768,12 +767,12 @@ async def test_reply_menu_labels_are_denied_for_demo(demo_env: None) -> None:
         return "ok"
 
     persona = _tg_message(5, labels[0])
-    assert await middleware(_handler, persona, {"is_demo": True}) is None
-    assert persona.answers[0][0] == DEMO_PERSONA_DENIED
+    assert await middleware(_handler, persona, {"is_demo": True}) == "ok"
     topics = _tg_message(5, labels[1])
-    assert await middleware(_handler, topics, {"is_demo": True}) is None
-    assert topics.answers[0][0] == DEMO_TOPIC_DENIED
-    assert seen == []
+    assert await middleware(_handler, topics, {"is_demo": True}) == "ok"
+    assert seen == ["ok", "ok"]
+    assert persona.answers == []
+    assert topics.answers == []
 
 
 def _markup_callbacks(markup: Any) -> list[str]:
@@ -895,6 +894,15 @@ async def _screen_factory_callbacks() -> set[str]:
             _icons_keyboard("asst:new_icon", "🙂", done="asst:new_icon_back"),
             demo_request_markup(offer_button=True),
             _preset_preview_parts(ASSISTANT_PRESETS[0], client)[1],
+            __import__(
+                "app.bot.screens.demo_fixtures", fromlist=["demo_assistants_markup"]
+            ).demo_assistants_markup("helper")[1],
+            __import__(
+                "app.bot.screens.demo_fixtures", fromlist=["contact_markup"]
+            ).contact_markup(),
+            __import__(
+                "app.bot.screens.demo_fixtures", fromlist=["tour_entry_markup"]
+            ).tour_entry_markup(offer_demo=True),
         ]
         for markup in markups:
             if markup is not None:
@@ -904,40 +912,47 @@ async def _screen_factory_callbacks() -> set[str]:
         await client.close()
 
 
-def _is_demo_read_callback(data: str) -> bool:
-    if data in {"demo_pass:request", "settings:open", "settings:close", "topic:done"}:
-        return True
-    return data.startswith("topic_page:")
-
-
 @pytest.mark.asyncio
 async def test_screen_factory_callbacks_are_classified(demo_env: None) -> None:
+    from app.bot.demo_policy import classify_callback, classify_reply
     from app.bot.middleware import _demo_callback_denial
-    from app.bot.screens.demo_pass import (
-        DEMO_MEMORY_DENIED,
-        DEMO_PERSONA_DENIED,
-        DEMO_TOPIC_DENIED,
-    )
 
-    known_denials = {DEMO_MEMORY_DENIED, DEMO_PERSONA_DENIED, DEMO_TOPIC_DENIED}
     callbacks = await _screen_factory_callbacks()
     assert callbacks
-    unclassified: list[str] = []
     drifted: list[str] = []
     for data in sorted(callbacks):
+        kind = classify_callback(data)
         denial = _demo_callback_denial(data)
-        if _is_demo_read_callback(data):
-            if denial is not None:
-                drifted.append(f"{data} expected read, got {denial!r}")
-            continue
-        if denial is None:
-            unclassified.append(data)
-        elif denial not in known_denials:
-            drifted.append(f"{data} unknown denial {denial!r}")
-    assert unclassified == []
+        if kind == "read" and denial is not None:
+            drifted.append(f"{data} expected read, got {denial!r}")
+        if kind == "write" and denial is None:
+            drifted.append(f"{data} expected write")
+        if kind not in {"read", "write"}:
+            drifted.append(f"{data} unclassified")
     assert drifted == []
-    assert _demo_callback_denial("asst_page:1") == DEMO_PERSONA_DENIED
-    assert _demo_callback_denial("preset_page:1") == DEMO_PERSONA_DENIED
+    assert classify_callback("asst_page:1") == "read"
+    assert classify_callback("preset_page:1") == "read"
+    assert classify_callback("preset:view:helper") == "read"
+    assert classify_callback("asst:use:helper") == "write"
+    assert classify_callback("topic:use:persona:t00") == "read"
+    assert classify_callback("topic:new:persona") == "write"
+    assert classify_callback("totally:unknown") == "write"
+    assert classify_callback("demo:full") == "read"
+    assert "demo:full" in callbacks
+    assert classify_reply("Персоны [Помощник]") == "read"
+    assert classify_reply("Темы [Общая]") == "read"
+    from app.bot.demo_policy import MENU_ASSISTANTS, MENU_TOPICS, blocked_metric_label
+
+    assert classify_reply(f"{MENU_ASSISTANTS} [Помощник]") == "read"
+    assert classify_reply(f"{MENU_TOPICS} (Общая)") == "read"
+    assert blocked_metric_label("brand:new:action") == "other"
+    assert blocked_metric_label("asst:use:helper") == "asst:use"
+    markup = __import__("app.bot.models", fromlist=["_reply_menu"])._reply_menu(
+        "Помощник", "Общая"
+    )
+    labels = [button.text for row in markup.keyboard for button in row]
+    assert classify_reply(labels[0]) == "read"
+    assert classify_reply(labels[1]) == "read"
 
 
 @pytest.mark.asyncio
@@ -1001,9 +1016,9 @@ async def test_demo_voice_does_not_consume_quota(
         )
         state = await store.state(61)
         assert state is not None
-        assert state.messages_left == 20
+        assert state.messages_left == 3
         left = await store.consume(61)
-        assert left == 19
+        assert left == 2
     finally:
         reset_demo_mode(token)
 

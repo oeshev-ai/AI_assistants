@@ -9,25 +9,35 @@ import structlog
 from aiogram import BaseMiddleware
 from aiogram.types import CallbackQuery, Message, TelegramObject
 
+from app.bot.demo_policy import (
+    blocked_metric_label,
+    classify_callback,
+    classify_reply,
+    memory_denial_text,
+    write_denial_text,
+)
+from app.bot.screens.demo_fixtures import media_showcase_text, with_demo_banner
 from app.bot.screens.demo_pass import (
     DEMO_MEDIA_DENIED,
-    DEMO_MEMORY_DENIED,
-    DEMO_PERSONA_DENIED,
-    DEMO_TOPIC_DENIED,
-    MENU_ASSISTANTS,
-    MENU_TOPICS,
     demo_refusal_text,
-    demo_request_markup,
 )
 from app.infra.access import is_user_allowed
 from app.infra.demo_pass import (
     DEMO_REQUEST_CALLBACK,
     demo_pass_enabled,
     demo_pass_store,
+    reset_demo_actor,
     reset_demo_mode,
+    set_demo_actor,
     set_demo_mode,
 )
-from app.infra.metrics import note_demo_pass_denied
+from app.infra.metrics import (
+    note_demo_pass_denied,
+    note_demo_tour_blocked,
+    note_demo_tour_fixture,
+    note_demo_tour_navigation,
+)
+from app.infra.settings import get_settings
 
 logger = structlog.get_logger("bot.middleware")
 
@@ -44,27 +54,6 @@ _MEDIA_ATTRS = (
     "sticker",
 )
 
-_MEMORY_PREFIXES = ("mem:", "menu:memory")
-_PERSONA_PREFIXES = (
-    "asst",
-    "preset",
-    "settings:persona",
-    "set_",
-    "video:",
-    "video_menu",
-    "voice_",
-    "picker:",
-    "history_menu",
-    "set_history",
-)
-_TOPIC_MUTATE_PREFIXES = (
-    "topic:new",
-    "topic:rename",
-    "topic:del",
-    "topic:use",
-    "topic_del",
-)
-
 
 def _user_id_of(event: TelegramObject, data: dict[str, Any]) -> int | None:
     user = data.get("event_from_user")
@@ -78,10 +67,11 @@ def _user_id_of(event: TelegramObject, data: dict[str, Any]) -> int | None:
     return None
 
 
-def _is_demo_request(event: TelegramObject) -> bool:
-    return (
-        isinstance(event, CallbackQuery) and (event.data or "") == DEMO_REQUEST_CALLBACK
-    )
+def _is_demo_tour_entry(event: TelegramObject) -> bool:
+    return isinstance(event, CallbackQuery) and (event.data or "") in {
+        DEMO_REQUEST_CALLBACK,
+        "demo:full",
+    }
 
 
 def _message_is_media(message: Message) -> bool:
@@ -89,19 +79,10 @@ def _message_is_media(message: Message) -> bool:
 
 
 def _demo_callback_denial(data: str) -> str | None:
-    if data == DEMO_REQUEST_CALLBACK:
+    """None — read, иначе текст блока. Неизвестное действие — write."""
+    if classify_callback(data) == "read":
         return None
-    if data in {"settings:open", "settings:close"}:
-        return None
-    if data.startswith(_MEMORY_PREFIXES) or data == "menu:memory":
-        return DEMO_MEMORY_DENIED
-    if data.startswith(_TOPIC_MUTATE_PREFIXES):
-        return DEMO_TOPIC_DENIED
-    if data.startswith(_PERSONA_PREFIXES):
-        return DEMO_PERSONA_DENIED
-    if data.startswith(("topic:", "topic_page:", "asst_page:", "preset_page:")):
-        return DEMO_PERSONA_DENIED if "asst" in data or "preset" in data else None
-    return None
+    return write_denial_text(data)
 
 
 class AllowlistMiddleware(BaseMiddleware):
@@ -121,10 +102,12 @@ class AllowlistMiddleware(BaseMiddleware):
         data: dict[str, Any],
     ) -> Any:
         token = set_demo_mode(False)
+        actor = set_demo_actor(None)
         data["is_demo"] = False
         try:
             return await self._dispatch(handler, event, data)
         finally:
+            reset_demo_actor(actor)
             reset_demo_mode(token)
 
     async def _dispatch(
@@ -140,7 +123,7 @@ class AllowlistMiddleware(BaseMiddleware):
         if is_user_allowed(user_id, self._allowed):
             return await handler(event, data)
 
-        if demo_pass_enabled() and _is_demo_request(event):
+        if demo_pass_enabled() and _is_demo_tour_entry(event):
             return await handler(event, data)
 
         has_pass = False
@@ -151,6 +134,7 @@ class AllowlistMiddleware(BaseMiddleware):
                 if state is not None:
                     data["is_demo"] = True
                     set_demo_mode(True)
+                    set_demo_actor(user_id)
                     return await handler(event, data)
 
         logger.warning("allowlist_denied", user_id=user_id)
@@ -184,7 +168,9 @@ class AllowlistMiddleware(BaseMiddleware):
                 reason = "expired"
         note_demo_pass_denied(reason)
         text = demo_refusal_text(reason=reason, remaining=remaining, cooldown=cooldown)
-        markup = demo_request_markup(offer_button=not cooldown)
+        from app.bot.screens.demo_fixtures import tour_entry_markup
+
+        markup = tour_entry_markup(offer_demo=not cooldown)
         if isinstance(event, Message):
             try:
                 await event.answer(text, reply_markup=markup)
@@ -211,6 +197,28 @@ class AllowlistMiddleware(BaseMiddleware):
                 logger.exception("allowlist_deny_callback_failed")
 
 
+async def show_demo_media(message: Message) -> None:
+    """Витрина медиа: короткий текст и маленький кадр, без провайдера."""
+    from app.bot.screens.demo_fixtures import (
+        media_showcase_photo,
+        tour_entry_markup,
+    )
+
+    caption = (
+        with_demo_banner(media_showcase_text())
+        if get_settings().demo_tour_fixtures
+        else DEMO_MEDIA_DENIED
+    )
+    markup = tour_entry_markup(offer_demo=False)
+    photo = media_showcase_photo()
+    answer_photo = getattr(message, "answer_photo", None)
+    if photo is not None and callable(answer_photo):
+        await answer_photo(photo, caption=caption, reply_markup=markup)
+    else:
+        await message.answer(caption, reply_markup=markup)
+    note_demo_tour_fixture("media")
+
+
 async def reject_demo_media(message: Message) -> bool:
     """True — демо-пользователю отказано, платный разбор не начинать."""
     from app.infra.demo_pass import is_demo_user
@@ -218,14 +226,14 @@ async def reject_demo_media(message: Message) -> bool:
     if not is_demo_user():
         return False
     try:
-        await message.answer(DEMO_MEDIA_DENIED)
+        await show_demo_media(message)
     except Exception:
         logger.exception("demo_media_deny_failed")
     return True
 
 
 class DemoLimitMiddleware(BaseMiddleware):
-    """Режет медиа, память и смену персоны у демо-пользователя до хендлера."""
+    """Для is_demo: write и медиа стоп до хендлера, read проходит."""
 
     async def __call__(
         self,
@@ -238,35 +246,30 @@ class DemoLimitMiddleware(BaseMiddleware):
         if isinstance(event, Message):
             if _message_is_media(event):
                 try:
-                    await event.answer(DEMO_MEDIA_DENIED)
+                    await show_demo_media(event)
+                    note_demo_tour_blocked("media")
                 except Exception:
                     logger.exception("demo_media_deny_failed")
                 return None
-            text = (event.text or "").strip()
-            if text.startswith((f"{MENU_ASSISTANTS} [", f"{MENU_ASSISTANTS} (")):
+            reply_kind = classify_reply(event.text or "")
+            if reply_kind == "write":
                 try:
-                    await event.answer(DEMO_PERSONA_DENIED)
-                except Exception:
-                    logger.exception("demo_persona_deny_failed")
-                return None
-            if text.startswith((f"{MENU_TOPICS} [", f"{MENU_TOPICS} (")):
-                try:
-                    await event.answer(DEMO_TOPIC_DENIED)
-                except Exception:
-                    logger.exception("demo_topic_deny_failed")
-                return None
-            if text.startswith("/memory") or text.startswith("/remember"):
-                try:
-                    await event.answer(DEMO_MEMORY_DENIED)
+                    await event.answer(memory_denial_text())
+                    note_demo_tour_blocked("memory")
                 except Exception:
                     logger.exception("demo_memory_deny_failed")
                 return None
+            if reply_kind == "read":
+                note_demo_tour_navigation()
         elif isinstance(event, CallbackQuery):
-            denial = _demo_callback_denial(event.data or "")
+            payload = event.data or ""
+            denial = _demo_callback_denial(payload)
             if denial is not None:
                 try:
                     await event.answer(denial, show_alert=True)
+                    note_demo_tour_blocked(blocked_metric_label(payload))
                 except Exception:
                     logger.exception("demo_callback_deny_failed")
                 return None
+            note_demo_tour_navigation()
         return await handler(event, data)

@@ -667,7 +667,9 @@ class CostTracker:
                 "⚠️ Ваш дневной лимит запросов к LLM исчерпан. Попробуйте завтра."
             )
         _add_hold(estimated, day)
-        if not _demo_billing() and self.daily_budget > 0:
+        if _demo_billing():
+            await self._refresh_demo_remaining_gauge()
+        elif self.daily_budget > 0:
             spent = await self._get(f"cost:day:{day}")
             LLM_BUDGET_REMAINING.set(max(0.0, self.daily_budget - spent))
 
@@ -685,7 +687,10 @@ class CostTracker:
             return 0.0
         await self._release_holds(holds, user_id)
         _budget_holds.set(())
-        await self._refresh_remaining_gauge()
+        if _demo_billing():
+            await self._refresh_demo_remaining_gauge()
+        else:
+            await self._refresh_remaining_gauge()
         logger.info(
             "llm_reservation_released",
             amount_usd=round(reserved, 6),
@@ -796,7 +801,9 @@ class CostTracker:
             model=model or "unknown",
             source=source or "flat",
         ).inc(amount_usd)
-        if not _demo_billing():
+        if _demo_billing():
+            await self._refresh_demo_remaining_gauge()
+        else:
             await self._refresh_remaining_gauge()
         logger.info(
             "llm_spend_recorded",
@@ -852,6 +859,15 @@ class CostTracker:
             return
         spent = await self._get(f"cost:day:{self._day_key()}")
         LLM_BUDGET_REMAINING.set(max(0.0, self.daily_budget - spent))
+
+    async def _refresh_demo_remaining_gauge(self) -> None:
+        budget = get_settings().demo_global_daily_budget_usd
+        if budget <= 0:
+            return
+        spent = await self._get(f"demo:global:{self._day_key()}")
+        from app.infra.metrics import DEMO_GLOBAL_BUDGET_REMAINING
+
+        DEMO_GLOBAL_BUDGET_REMAINING.set(max(0.0, budget - spent))
 
     async def _settle(
         self,

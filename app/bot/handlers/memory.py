@@ -74,7 +74,15 @@ async def open_memory(
     from app.infra.demo_pass import is_demo_user
 
     if is_demo_user():
-        return False
+        from app.bot.screens.demo_fixtures import memory_home_text
+        from app.infra.metrics import note_demo_tour_fixture
+
+        text, markup = screens._memory_home_markup()
+        await R._upsert_screen(
+            message, state, _SCREEN_MEMORY, memory_home_text() or text, markup
+        )
+        note_demo_tour_fixture("memory")
+        return True
     if not _ready(memory_store) or memory_store is None:
         return False
     text, markup = screens._memory_home_markup()
@@ -179,6 +187,22 @@ async def on_menu_memory(
         await query.answer()
         return
     await query.answer()
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.bot.screens.demo_fixtures import memory_home_text
+        from app.infra.metrics import note_demo_tour_fixture
+
+        _text, markup = screens._memory_home_markup()
+        await R._edit_inline(message, memory_home_text(), markup)
+        note_demo_tour_fixture("memory")
+        await state.update_data(
+            {
+                _SCREEN_MEMORY: message.message_id,
+                _SCREEN_SETTINGS: message.message_id,
+            }
+        )
+        return
     if not _ready(memory_store) or memory_store is None:
         await message.answer(_OFF)
         return

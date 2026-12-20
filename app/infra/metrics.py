@@ -297,6 +297,28 @@ DEMO_SPEND_USD = Counter(
     "Estimated demo LLM spend in USD",
 )
 
+DEMO_GLOBAL_BUDGET_REMAINING = Gauge(
+    "demo_global_budget_remaining_usd",
+    "Remaining aggregate demo daily budget in USD",
+)
+
+DEMO_TOUR_NAVIGATION = Counter(
+    "demo_tour_navigation_total",
+    "Demo tour read navigations",
+)
+
+DEMO_TOUR_BLOCKED = Counter(
+    "demo_tour_blocked_total",
+    "Demo tour write actions blocked before the handler",
+    ["action"],
+)
+
+DEMO_TOUR_FIXTURE = Counter(
+    "demo_tour_fixture_shown_total",
+    "Demo tour fixture screens shown",
+    ["screen"],
+)
+
 
 def note_demo_pass_issued() -> None:
     DEMO_PASS_ISSUED.inc()
@@ -313,6 +335,18 @@ def note_demo_turn() -> None:
 def note_demo_spend(amount_usd: float) -> None:
     if amount_usd > 0:
         DEMO_SPEND_USD.inc(amount_usd)
+
+
+def note_demo_tour_navigation() -> None:
+    DEMO_TOUR_NAVIGATION.inc()
+
+
+def note_demo_tour_blocked(action: str) -> None:
+    DEMO_TOUR_BLOCKED.labels(action=(action or "unknown")[:48]).inc()
+
+
+def note_demo_tour_fixture(screen: str) -> None:
+    DEMO_TOUR_FIXTURE.labels(screen=screen or "unknown").inc()
 
 
 def note_input_trim(stage: str) -> None:

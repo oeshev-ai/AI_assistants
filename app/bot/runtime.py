@@ -194,11 +194,21 @@ async def _menu_for(
         logger.exception("Меню без профиля, chat_id=%s", chat_id)
     topic_name = "Общая"
     try:
-        if ensure_topic:
+        from app.infra.demo_pass import is_demo_user
+
+        if is_demo_user():
+            from app.infra.demo_pass import demo_actor_id
+            from app.infra.demo_sandbox import demo_sandbox
+
+            sandbox_uid = demo_actor_id(chat_id=chat_id)
+            topic_id = await demo_sandbox.active_topic(sandbox_uid)
+            topics = await demo_sandbox.list_topics(sandbox_uid)
+        elif ensure_topic:
             topic_id = await topic_storage.ensure_active(chat_id, assistant_id, "Общая")
+            topics = await topic_storage.list_topics(chat_id, assistant_id)
         else:
             topic_id = await topic_storage.get_active_topic(chat_id, assistant_id)
-        topics = await topic_storage.list_topics(chat_id, assistant_id)
+            topics = await topic_storage.list_topics(chat_id, assistant_id)
         found = next(
             (item["name"] for item in topics if item["id"] == topic_id),
             "",
@@ -225,6 +235,27 @@ async def _prepare_messages(
     поэтому это копия: черновики не попадают в Redis.
     """
     limit = M._history_limit(profile)
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.infra.demo_pass import demo_actor_id
+        from app.infra.demo_sandbox import demo_sandbox
+
+        sandbox_uid = demo_actor_id(chat_id=chat_id)
+        stored = list(await demo_sandbox.history(sandbox_uid, topic_id))
+        stored.append({"role": "user", "content": user_text})
+        dialog = _dialog_for_model(stored)
+        dialog = _history_for_request(dialog, profile)
+        return await _fit_turn_input(
+            [
+                {
+                    "role": "system",
+                    "content": compose_system_prompt(profile.system_prompt),
+                },
+                *dialog,
+            ],
+            model=profile.text_model,
+        )
     await storage.append_message(
         chat_id,
         assistant_id,
@@ -595,6 +626,22 @@ async def _remember_model_turn(
     if not to_store:
         return
 
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.infra.demo_sandbox import demo_sandbox
+
+        for item in to_store:
+            role = str(item.get("role") or "")
+            content = item.get("content")
+            if role and isinstance(content, str) and content:
+                from app.infra.demo_pass import demo_actor_id
+
+                await demo_sandbox.append_history(
+                    demo_actor_id(chat_id=chat_id), topic_id, role, content
+                )
+        return
+
     await storage.append_messages(chat_id, assistant_id, topic_id, to_store, limit)
 
 
@@ -602,6 +649,13 @@ async def _active_topic(
     chat_id: int, assistant_id: str, storage: TopicHistoryStorage
 ) -> str:
     """Возвращает активную тему персоны. На первом сообщении создаёт «Общая»."""
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.infra.demo_pass import demo_actor_id
+        from app.infra.demo_sandbox import demo_sandbox
+
+        return await demo_sandbox.active_topic(demo_actor_id(chat_id=chat_id))
     return await storage.ensure_active(chat_id, assistant_id, "Общая")
 
 
@@ -1047,6 +1101,12 @@ async def _edit_or_answer(
     message = query.message
     if not isinstance(message, Message):
         return
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.bot.screens.demo_fixtures import with_demo_banner
+
+        text = with_demo_banner(text)
     try:
         if (
             await _retry_after_flood(
@@ -1127,6 +1187,39 @@ async def _edit_stream(status: Message, text: str, previous: str) -> str:
         logger.warning("Не удалось обновить сообщение: %s", exc)
         return previous
     return visible
+
+
+async def _stream_demo_fixture(
+    message: Message, user_text: str, status: Message | None
+) -> None:
+    """Fixture-ответ теми же правками, что обычный стрим. Провайдер не вызывается."""
+    from app.bot.screens.demo_fixtures import (
+        fixture_chat_reply,
+        tour_entry_markup,
+        with_demo_banner,
+    )
+    from app.infra.metrics import note_demo_tour_fixture
+
+    reply = with_demo_banner(fixture_chat_reply(user_text))
+    markup = tour_entry_markup(offer_demo=False)
+    if status is None:
+        status = await message.answer("Готовлю ответ…")
+    if status is None or not hasattr(status, "edit_text"):
+        await message.answer(reply, reply_markup=markup)
+        note_demo_tour_fixture("chat")
+        return
+    shown = ""
+    step = max(24, len(reply) // 4)
+    for end in range(step, len(reply) + step, step):
+        chunk = reply[: min(end, len(reply))]
+        shown = await _edit_stream(status, chunk, shown)
+        if end < len(reply):
+            await asyncio.sleep(STREAM_EDIT_INTERVAL)
+    try:
+        await status.edit_text(reply, reply_markup=markup)
+    except Exception:
+        logger.warning("demo_fixture_markup_failed")
+    note_demo_tour_fixture("chat")
 
 
 async def _edit_upload_status(status: Message, text: str) -> None:
@@ -1802,9 +1895,16 @@ async def _process_user_message_locked(
         from app.infra.demo_pass import is_demo_user
 
         if is_demo_user():
-            from app.bot.screens.demo_pass import demo_refusal_text, demo_request_markup
+            from app.bot.screens.demo_fixtures import tour_entry_markup
+            from app.bot.screens.demo_pass import demo_refusal_text
             from app.infra.demo_pass import demo_pass_store
             from app.infra.metrics import note_demo_pass_denied
+            from app.infra.settings import get_settings
+
+            settings = get_settings()
+            if settings.demo_llm_messages == 0 and settings.demo_tour_fixtures:
+                await _stream_demo_fixture(message, user_text, status)
+                return
 
             demo_left = await demo_pass_store.consume(user_id)
             if demo_left is None:
@@ -1820,7 +1920,7 @@ async def _process_user_message_locked(
                         ),
                         cooldown=cooldown,
                     ),
-                    reply_markup=demo_request_markup(offer_button=not cooldown),
+                    reply_markup=tour_entry_markup(offer_demo=not cooldown),
                 )
                 return
         try:
@@ -3368,6 +3468,12 @@ async def _edit_inline(
     message: Message, text: str, markup: InlineKeyboardMarkup | None
 ) -> None:
     """Правит текст и кнопки. Повтор того же текста Telegram не считает ошибкой."""
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.bot.screens.demo_fixtures import with_demo_banner
+
+        text = with_demo_banner(text)
     try:
         await message.edit_text(text, reply_markup=markup)
     except TelegramBadRequest as exc:
@@ -3404,6 +3510,12 @@ async def _upsert_screen(
     markup: InlineKeyboardMarkup,
 ) -> None:
     """Повторный вызов экрана правит прежнее сообщение, иначе отправляет новое."""
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.bot.screens.demo_fixtures import with_demo_banner
+
+        text = with_demo_banner(text)
     data = await state.get_data()
     message_id = data.get(key)
     bot = message.bot
@@ -3429,6 +3541,13 @@ async def _assistant_screen(
     chat_id: int, storage: AssistantStorage
 ) -> tuple[str, InlineKeyboardMarkup]:
     """Собирает экран персон из хранилища."""
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.bot.screens.demo_fixtures import demo_assistants_markup
+        from app.infra.settings import get_settings
+
+        return demo_assistants_markup(get_settings().demo_persona_id)
     profiles = await storage.list_assistants(chat_id)
     active = await storage.get_active_assistant(chat_id)
     active_id = active.id if active is not None else ""
@@ -3453,6 +3572,16 @@ async def _topics_screen(
     storage: TopicHistoryStorage,
 ) -> tuple[str, InlineKeyboardMarkup]:
     """Собирает экран тем активной персоны."""
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.infra.demo_pass import demo_actor_id
+        from app.infra.demo_sandbox import demo_sandbox
+
+        sandbox_uid = demo_actor_id(chat_id=chat_id)
+        topics = await demo_sandbox.list_topics(sandbox_uid)
+        active = await demo_sandbox.active_topic(sandbox_uid)
+        return screens._topics_markup(topics, active, assistant_id=assistant_id)
     topics = await storage.list_topics(chat_id, assistant_id)
     active = await storage.get_active_topic(chat_id, assistant_id)
     return screens._topics_markup(topics, active, assistant_id=assistant_id)
@@ -3484,26 +3613,6 @@ async def _open_settings(
     state: FSMContext,
 ) -> None:
     """Открывает или обновляет корневой экран /settings."""
-    from app.infra.demo_pass import is_demo_user
-
-    if is_demo_user():
-        from app.bot.constants import InlineKeyboardButton, InlineKeyboardMarkup
-        from app.bot.screens.demo_pass import DEMO_SETTINGS_TEXT
-
-        markup = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [
-                    InlineKeyboardButton(
-                        text="Готово",
-                        callback_data="settings:close",
-                    )
-                ]
-            ]
-        )
-        await _upsert_screen(
-            message, state, _SCREEN_SETTINGS, DEMO_SETTINGS_TEXT, markup
-        )
-        return
     try:
         profile = await _active_profile(message.chat.id, assistant_storage)
     except AssistantStorageError:

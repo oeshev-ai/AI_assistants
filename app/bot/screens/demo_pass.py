@@ -13,7 +13,7 @@ from app.bot.constants import (
 from app.infra.demo_pass import DEMO_REQUEST_CALLBACK, PassState
 from app.infra.settings import get_settings
 
-# Публичные подписи нижнего меню: middleware и тесты не тянут приватные константы.
+# Публичные подписи: тесты v1 читают их отсюда, реестр — в demo_policy.
 MENU_ASSISTANTS = _MENU_ASSISTANTS
 MENU_TOPICS = _MENU_TOPICS
 
@@ -51,9 +51,14 @@ def _until_clock(expires_in: int) -> str:
 def demo_rules_text() -> str:
     settings = get_settings()
     minutes = max(1, settings.demo_pass_ttl_seconds // 60)
+    quota = settings.demo_llm_messages
+    if quota <= 0:
+        chat = "чат показывает готовый пример без вызова модели"
+    else:
+        chat = f"платных ответов модели: {quota}"
     return (
-        f"Демо открыто на {minutes} мин и {settings.demo_pass_messages} сообщений. "
-        "Медиа и память в демо выключены."
+        f"Демо открыто на {minutes} мин: экраны можно смотреть, {chat}. "
+        "Медиа не обрабатываются, запись в память выключена."
     )
 
 

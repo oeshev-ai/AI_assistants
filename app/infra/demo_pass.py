@@ -36,6 +36,7 @@ DEMO_BLOCKED_TOOLS = frozenset(
 )
 
 _is_demo: ContextVar[bool] = ContextVar("demo_pass_is_demo", default=False)
+_demo_actor: ContextVar[int | None] = ContextVar("demo_pass_actor", default=None)
 
 # KEYS: pass, cooldown, hourly issues.
 # ARGV: pass_ttl, messages, max_issues, hour_ttl, issued_at, cooldown_ttl.
@@ -93,6 +94,25 @@ def set_demo_mode(enabled: bool) -> Token[bool]:
 
 def reset_demo_mode(token: Token[bool]) -> None:
     _is_demo.reset(token)
+
+
+def set_demo_actor(user_id: int | None) -> Token[int | None]:
+    """Id пользователя песочницы. В MAX/VK он не равен id чата."""
+    return _demo_actor.set(user_id)
+
+
+def reset_demo_actor(token: Token[int | None]) -> None:
+    _demo_actor.reset(token)
+
+
+def demo_actor_id(*, chat_id: int, user_id: int | None = None) -> int:
+    """Ключ песочницы — user_id, не chat_id."""
+    if user_id is not None:
+        return user_id
+    actor = _demo_actor.get()
+    if actor is not None:
+        return actor
+    return chat_id
 
 
 def is_demo_user() -> bool:
@@ -170,6 +190,9 @@ class DemoPassStore:
 
     def attach_redis(self, redis_client: Any | None) -> None:
         self._redis = redis_client
+        from app.infra.demo_sandbox import demo_sandbox
+
+        demo_sandbox.attach_redis(redis_client)
         if redis_client is not None:
             logger.info("demo_pass_using_redis")
         else:
@@ -194,7 +217,7 @@ class DemoPassStore:
                 _cooldown_key(user_id),
                 _issues_key(),
                 settings.demo_pass_ttl_seconds,
-                settings.demo_pass_messages,
+                settings.demo_llm_messages,
                 settings.demo_pass_max_issues_per_hour,
                 3600,
                 issued_at,
@@ -204,7 +227,12 @@ class DemoPassStore:
             logger.exception("demo_pass_issue_failed")
             return "unavailable"
         result = _as_text(raw)
-        if result in {"ok", "active", "cooldown", "global_cap"}:
+        if result == "ok":
+            from app.infra.demo_sandbox import demo_sandbox
+
+            await demo_sandbox.seed(user_id)
+            return "ok"
+        if result in {"active", "cooldown", "global_cap"}:
             return result  # type: ignore[return-value]
         logger.error("demo_pass_issue_unexpected", result=result)
         return "unavailable"

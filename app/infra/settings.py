@@ -687,7 +687,27 @@ class Settings:
 
     @property
     def demo_pass_messages(self) -> int:
-        return _positive_int("DEMO_PASS_MESSAGES", 20)
+        return _non_negative_int("DEMO_PASS_MESSAGES", 0)
+
+    @property
+    def demo_tour_llm_messages(self) -> int:
+        """Платные ходы тура. Пусто — min(3, DEMO_PASS_MESSAGES). Потолок 3."""
+        raw = _stripped("DEMO_TOUR_LLM_MESSAGES")
+        if not raw:
+            return min(3, self.demo_pass_messages)
+        value = _non_negative_int("DEMO_TOUR_LLM_MESSAGES", 0)
+        if value > 3:
+            raise ValueError(f"DEMO_TOUR_LLM_MESSAGES={value} должен быть от 0 до 3")
+        return value
+
+    @property
+    def demo_tour_fixtures(self) -> bool:
+        return _strict_flag("DEMO_TOUR_FIXTURES", True)
+
+    @property
+    def demo_llm_messages(self) -> int:
+        """Квота LLM-ходов на pass. Навигация и fixture её не списывают."""
+        return self.demo_tour_llm_messages
 
     @property
     def demo_pass_cooldown_seconds(self) -> int:
