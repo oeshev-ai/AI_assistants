@@ -12,7 +12,7 @@
 
 Текст, аудио и видео — скользящее окно на пользователя, счётчики в Redis. Картинки — два token bucket: генерация и правка не делят запас. Параллельно один пользователь держит не больше `IMAGE_MAX_CONCURRENT_PER_USER` задач (очередь воркера по-прежнему `ARQ_MAX_JOBS`).
 
-Демо-пользователь идёт в свой дневной потолок `DEMO_USER_DAILY_BUDGET_USD` и своё текстовое окно `DEMO_TEXT_RATE_LIMIT` / `DEMO_TEXT_RATE_WINDOW_SEC`. Ключ расхода — `demo:budget:{user_id}:{YYYYMMDD}`, не `cost:user:…`. Суммарный демо-расход пишется в `demo:global:{YYYYMMDD}` и не входит в `LLM_DAILY_BUDGET_USD` / `cost:day:…`. `POWER_USER_IDS` на демо не действует.
+Демо-пользователь идёт в свой дневной потолок `DEMO_USER_DAILY_BUDGET_USD` и своё текстовое окно `DEMO_TEXT_RATE_LIMIT` / `DEMO_TEXT_RATE_WINDOW_SEC`. Ключ расхода — `demo:budget:{user_id}:{YYYYMMDD}`, не `cost:user:…`. Суммарный демо-расход резервируется в `demo:global:{YYYYMMDD}` с потолком `DEMO_GLOBAL_DAILY_BUDGET_USD` и не входит в `LLM_DAILY_BUDGET_USD` / `cost:day:…`. `POWER_USER_IDS` на демо не действует.
 
 `POWER_USER_IDS` — подмножество allowlist. Для них `POWER_LIMITS_MULTIPLIER` (1.0…20) умножает текстовый лимит, часовой лимит медиа, ёмкость ведра, скорость пополнения и параллельность картинок. Id вне allowlist останавливает процесс.
 

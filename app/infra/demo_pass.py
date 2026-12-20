@@ -113,6 +113,12 @@ def require_demo_pass_configured() -> None:
             hint="Set DEMO_USER_DAILY_BUDGET_USD above 0 when DEMO_PASS_ENABLED=1",
         )
         raise SystemExit(1)
+    if settings.demo_global_daily_budget_usd <= 0:
+        logger.error(
+            "demo_global_budget_required",
+            hint="Set DEMO_GLOBAL_DAILY_BUDGET_USD above 0 when DEMO_PASS_ENABLED=1",
+        )
+        raise SystemExit(1)
     if settings.demo_pass_max_issues_per_hour <= 0:
         logger.error(
             "demo_issues_cap_required",

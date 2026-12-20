@@ -10,7 +10,7 @@ Compose сам выставляет `ENVIRONMENT=production`, `REDIS_URL` на �
 
 - пустой `TELEGRAM_ALLOWED_USER_IDS`;
 - оба дневных бюджета равны 0;
-- `DEMO_PASS_ENABLED=1`, а `DEMO_USER_DAILY_BUDGET_USD` или `DEMO_PASS_MAX_ISSUES_PER_HOUR` равны 0;
+- `DEMO_PASS_ENABLED=1`, а `DEMO_USER_DAILY_BUDGET_USD`, `DEMO_GLOBAL_DAILY_BUDGET_USD` или `DEMO_PASS_MAX_ISSUES_PER_HOUR` равны 0;
 - нет `REDIS_URL` или Redis не отвечает (FSM, общий клиент бюджетов и лимитов, темы, персоны);
 - `MEMORY_ENABLED=1`, а `MEMORY_DB_URL` пустой или без пароля, либо Postgres не открылся;
 - `ARQ_ENABLED=1`, а пул очереди не поднялся — в процесс бота задачи не переносятся.

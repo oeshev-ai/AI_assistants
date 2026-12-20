@@ -132,6 +132,7 @@ def demo_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DEMO_PASS_COOLDOWN_SECONDS", "86400")
     monkeypatch.setenv("DEMO_PASS_MAX_ISSUES_PER_HOUR", "50")
     monkeypatch.setenv("DEMO_USER_DAILY_BUDGET_USD", "0.20")
+    monkeypatch.setenv("DEMO_GLOBAL_DAILY_BUDGET_USD", "2.0")
     monkeypatch.setenv("TELEGRAM_ALLOWED_USER_IDS", "1")
     reset_settings_cache()
 
@@ -436,6 +437,18 @@ def test_fail_fast_zero_demo_budget(
         require_demo_pass_configured()
 
 
+def test_fail_fast_zero_demo_global_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEMO_PASS_ENABLED", "1")
+    monkeypatch.setenv("DEMO_USER_DAILY_BUDGET_USD", "0.20")
+    monkeypatch.setenv("DEMO_GLOBAL_DAILY_BUDGET_USD", "0")
+    monkeypatch.setenv("DEMO_PASS_MAX_ISSUES_PER_HOUR", "50")
+    reset_settings_cache()
+    with pytest.raises(SystemExit):
+        require_demo_pass_configured()
+
+
 def test_flag_off_is_noop(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DEMO_PASS_ENABLED", "0")
     monkeypatch.setenv("DEMO_USER_DAILY_BUDGET_USD", "0")
@@ -562,6 +575,46 @@ async def test_demo_spend_does_not_eat_client_daily_budget(
     assert await redis_client.get(f"cost:user:31:day:{day}") is None
     with pytest.raises(BudgetExceededError):
         await tracker.check_budget(1, estimated=0.01)
+
+
+@pytest.mark.asyncio
+async def test_second_demo_user_blocked_by_global_cap(
+    redis_client: Any, demo_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEMO_GLOBAL_DAILY_BUDGET_USD", "0.05")
+    monkeypatch.setenv("DEMO_USER_DAILY_BUDGET_USD", "0.20")
+    monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "10")
+    reset_settings_cache()
+    tracker = CostTracker()
+    tracker.attach_redis(redis_client)
+    day = tracker._day_key()
+
+    token = set_demo_mode(True)
+    set_billing_user(51)
+    try:
+        await tracker.check_budget(51, estimated=0.04)
+        await tracker.record(kind="chat", amount_usd=0.04, user_id=51)
+        await tracker.release_reservation(51)
+    finally:
+        reset_demo_mode(token)
+        set_billing_user(None)
+
+    token = set_demo_mode(True)
+    set_billing_user(52)
+    try:
+        with pytest.raises(BudgetExceededError, match="Демо-лимит"):
+            await tracker.check_budget(52, estimated=0.04)
+        assert await redis_client.get(f"demo:budget:52:{day}") is None
+        personal = await redis_client.get(f"demo:budget:51:{day}")
+        assert personal is not None
+        assert float(personal) == pytest.approx(0.04)
+        assert float(personal) < 0.20
+    finally:
+        reset_demo_mode(token)
+        set_billing_user(None)
+
+    assert float(await redis_client.get(f"demo:global:{day}")) == pytest.approx(0.04)
+    assert await redis_client.get(f"cost:day:{day}") is None
 
 
 @pytest.mark.asyncio

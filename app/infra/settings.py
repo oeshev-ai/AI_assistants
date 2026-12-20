@@ -702,6 +702,10 @@ class Settings:
         return _optional_float("DEMO_USER_DAILY_BUDGET_USD", 0.20)
 
     @property
+    def demo_global_daily_budget_usd(self) -> float:
+        return _optional_float("DEMO_GLOBAL_DAILY_BUDGET_USD", 2.0)
+
+    @property
     def demo_text_rate_limit(self) -> int:
         return _int_at_least("DEMO_TEXT_RATE_LIMIT", 5, 1)
 

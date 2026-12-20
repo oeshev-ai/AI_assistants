@@ -452,9 +452,9 @@ class CostTracker:
         return self.user_daily_budget
 
     def _active_global_budget(self) -> float:
-        """Демо не резервирует клиентский ``LLM_DAILY_BUDGET_USD``."""
+        """Демо резервирует ``demo:global``, клиенты — ``cost:day``."""
         if _demo_billing():
-            return 0.0
+            return get_settings().demo_global_daily_budget_usd
         return self.daily_budget
 
     def _user_spend_key(self, user_id: int, day: str) -> str:
@@ -643,9 +643,13 @@ class CostTracker:
                     logger.warning(
                         "global_budget_exceeded",
                         spent=spent,
-                        budget=self.daily_budget,
+                        budget=global_budget,
                         estimated=estimated,
                     )
+                    if _demo_billing():
+                        raise BudgetExceededError(
+                            "⚠️ Демо-лимит расходов на сегодня исчерпан. Попробуйте завтра."
+                        )
                     raise BudgetExceededError(
                         "⚠️ Дневной лимит расходов на LLM исчерпан. Попробуйте завтра."
                     )
@@ -693,11 +697,7 @@ class CostTracker:
         self, reserved: float, *, user_id: int | None
     ) -> tuple[float, float, bool]:
         """Redis deltas that drop a hold without charging spend."""
-        # Демо не резервирует глобальный ключ: снимать нечего.
-        if _demo_billing():
-            day_delta = 0.0
-        else:
-            day_delta = -reserved if self.daily_budget > 0 else 0.0
+        day_delta = -reserved if self._active_global_budget() > 0 else 0.0
         has_user = user_id is not None and self._active_user_budget() > 0
         user_delta = -reserved if has_user else 0.0
         return day_delta, user_delta, has_user
@@ -712,9 +712,13 @@ class CostTracker:
         """
         # Demo spend is accounted on demo:global, not on cost:day / cost:user.
         if _demo_billing():
+            if self._active_global_budget() > 0:
+                day_delta = amount_usd - take
+            else:
+                day_delta = amount_usd
             has_user = user_id is not None and self._active_user_budget() > 0
             user_delta = (amount_usd - take) if has_user else 0.0
-            return amount_usd, user_delta, has_user
+            return day_delta, user_delta, has_user
         if self.daily_budget > 0:
             day_delta = amount_usd - take
         else:

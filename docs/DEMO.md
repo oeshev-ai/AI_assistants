@@ -22,11 +22,12 @@
 | `DEMO_PASS_COOLDOWN_SECONDS` | `86400` | пауза между выдачами одному id |
 | `DEMO_PASS_MAX_ISSUES_PER_HOUR` | `50` | потолок выдач в час |
 | `DEMO_USER_DAILY_BUDGET_USD` | `0.20` | дневной потолок демо-пользователя |
+| `DEMO_GLOBAL_DAILY_BUDGET_USD` | `2.0` | суммарный дневной потолок всех демо |
 | `DEMO_TEXT_RATE_LIMIT` / `DEMO_TEXT_RATE_WINDOW_SEC` | `5` / `60` | текстовый лимит демо |
 | `DEMO_LEAD_NOTIFY_CHAT_ID` | пусто | чат для лида |
 | `DEMO_PERSONA_ID` | `helper` | пресет «Помощник» |
 
-При `DEMO_PASS_ENABLED=1` процесс не стартует, если демо-бюджет или часовой потолок выдач равны нулю, либо `DEMO_PERSONA_ID` нет в каталоге. Redis недоступен — тот же fail-fast, что у остальных ключей состояния: pass в память процесса не пишется.
+При `DEMO_PASS_ENABLED=1` процесс не стартует, если персональный демо-бюджет, глобальный демо-бюджет или часовой потолок выдач равны нулю, либо `DEMO_PERSONA_ID` нет в каталоге. Redis недоступен — тот же fail-fast, что у остальных ключей состояния: pass в память процесса не пишется.
 
 ## Redis
 
@@ -42,7 +43,7 @@
 
 ## Бюджет
 
-Демо-ход резервирует `demo:budget:{user_id}:{день}` с потолком `DEMO_USER_DAILY_BUDGET_USD`. Клиентские ключи `cost:user:…` и глобальный `cost:day:…` / `LLM_DAILY_BUDGET_USD` демо не трогает: расход пишется в `demo:global:{день}` без отдельного потолка. Потолок демо-трафика — персональный бюджет × число живых pass, плюс `DEMO_PASS_MAX_ISSUES_PER_HOUR`.
+Демо-ход резервирует `demo:budget:{user_id}:{день}` с потолком `DEMO_USER_DAILY_BUDGET_USD` и `demo:global:{день}` с потолком `DEMO_GLOBAL_DAILY_BUDGET_USD`. Клиентские ключи `cost:user:…` и `cost:day:…` / `LLM_DAILY_BUDGET_USD` демо не трогает.
 
 Списание сообщения идёт до резерва бюджета: исчерпанный pass не создаёт hold в Redis.
 
