@@ -87,6 +87,20 @@ async def on_topics_page(
     )
     if assistant_id is None:
         return
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.infra.demo_sandbox import demo_sandbox
+
+        topics = await demo_sandbox.list_topics(message.chat.id)
+        active = await demo_sandbox.active_topic(message.chat.id)
+        await query.answer()
+        await R._edit_or_answer(
+            query,
+            screens._topics_text(topics, active, page),
+            screens._topics_keyboard(topics, active, page, assistant_id=assistant_id),
+        )
+        return
     try:
         topics = await topic_storage.list_topics(message.chat.id, assistant_id)
         active = await topic_storage.get_active_topic(message.chat.id, assistant_id)
@@ -248,6 +262,27 @@ async def on_topic_use(
         query, message, assistant_storage, bound_id
     )
     if assistant_id is None:
+        return
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.bot.screens.demo_fixtures import fixture_topic_history
+        from app.infra.demo_sandbox import demo_sandbox
+        from app.infra.metrics import note_demo_tour_fixture
+
+        try:
+            await demo_sandbox.set_active_topic(chat_id, topic_id)
+        except ValueError:
+            await query.answer("Тема не найдена.", show_alert=True)
+            return
+        await query.answer()
+        from app.bot.screens.demo_fixtures import with_demo_banner
+
+        await message.answer(with_demo_banner(fixture_topic_history(topic_id)))
+        note_demo_tour_fixture("topic")
+        menu = await R._menu_for(chat_id, assistant_storage, topic_storage)
+        await R._close_screen(message, state, _SCREEN_TOPICS)
+        await R._apply_reply_menu(message, menu, state)
         return
     try:
         await topic_storage.set_active_topic(chat_id, assistant_id, topic_id)

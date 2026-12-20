@@ -170,6 +170,9 @@ class DemoPassStore:
 
     def attach_redis(self, redis_client: Any | None) -> None:
         self._redis = redis_client
+        from app.infra.demo_sandbox import demo_sandbox
+
+        demo_sandbox.attach_redis(redis_client)
         if redis_client is not None:
             logger.info("demo_pass_using_redis")
         else:
@@ -194,7 +197,7 @@ class DemoPassStore:
                 _cooldown_key(user_id),
                 _issues_key(),
                 settings.demo_pass_ttl_seconds,
-                settings.demo_pass_messages,
+                settings.demo_llm_messages,
                 settings.demo_pass_max_issues_per_hour,
                 3600,
                 issued_at,
@@ -204,7 +207,12 @@ class DemoPassStore:
             logger.exception("demo_pass_issue_failed")
             return "unavailable"
         result = _as_text(raw)
-        if result in {"ok", "active", "cooldown", "global_cap"}:
+        if result == "ok":
+            from app.infra.demo_sandbox import demo_sandbox
+
+            await demo_sandbox.seed(user_id)
+            return "ok"
+        if result in {"active", "cooldown", "global_cap"}:
             return result  # type: ignore[return-value]
         logger.error("demo_pass_issue_unexpected", result=result)
         return "unavailable"

@@ -118,6 +118,21 @@ async def on_memory_files_tab(
     memory_files: FileStore | None = None,
 ) -> None:
     message = R._query_message(query)
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.bot.screens.demo_fixtures import memory_home_text
+        from app.infra.metrics import note_demo_tour_fixture
+
+        if message is None:
+            await query.answer()
+            return
+        await query.answer()
+        await R._edit_inline(
+            message, memory_home_text(), screens._memory_home_markup()[1]
+        )
+        note_demo_tour_fixture("memory_files")
+        return
     if message is None or not _ready(memory_store) or memory_files is None:
         await query.answer()
         return
@@ -131,6 +146,27 @@ async def on_memory_stats_tab(
     memory_files: FileStore | None = None,
 ) -> None:
     message = R._query_message(query)
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.bot.screens.demo_fixtures import memory_stats_text
+        from app.infra.metrics import note_demo_tour_fixture
+
+        if message is None:
+            await query.answer()
+            return
+        await query.answer()
+        _text, markup = screens._stats_markup(
+            active=3,
+            superseded=1,
+            files_by_status={"ready": 1},
+            size_bytes=2048,
+            chunks=2,
+            cleaned="пример",
+        )
+        await R._edit_inline(message, memory_stats_text(), markup)
+        note_demo_tour_fixture("memory_stats")
+        return
     if message is None or not _ready(memory_store) or memory_store is None:
         await query.answer()
         return
@@ -166,6 +202,21 @@ async def on_memory_facts_tab(
     memory_store: FactStore | None = None,
 ) -> None:
     message = R._query_message(query)
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.bot.screens.demo_fixtures import memory_home_text
+        from app.infra.metrics import note_demo_tour_fixture
+
+        if message is None:
+            await query.answer()
+            return
+        await query.answer()
+        await R._edit_inline(
+            message, memory_home_text(), screens._memory_home_markup()[1]
+        )
+        note_demo_tour_fixture("memory_facts")
+        return
     if message is None or not _ready(memory_store) or memory_store is None:
         await query.answer()
         return

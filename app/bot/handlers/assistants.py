@@ -85,6 +85,16 @@ async def on_assistants_page(
     except ValueError:
         await query.answer("Неверная страница", show_alert=True)
         return
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.bot.screens.demo_fixtures import demo_assistants_markup
+        from app.infra.settings import get_settings
+
+        text, markup = demo_assistants_markup(get_settings().demo_persona_id, page)
+        await query.answer()
+        await R._edit_or_answer(query, text, markup)
+        return
     try:
         profiles = await assistant_storage.list_assistants(message.chat.id)
         active = await assistant_storage.get_active_assistant(message.chat.id)
