@@ -343,8 +343,8 @@ async def test_demo_photo_and_voice_skip_upstream(demo_env: None) -> None:
                 state=None,  # type: ignore[arg-type]
             )
             assert router.calls.call_count == 0
-        assert "медиа" in photo.answers[0][0].casefold()
-        assert "медиа" in voice.answers[0][0].casefold()
+        assert "не разбирает" in photo.answers[0][0].casefold()
+        assert "не разбирает" in voice.answers[0][0].casefold()
         assert "Полная версия" in photo.answers[0][0]
     finally:
         reset_demo_mode(token)

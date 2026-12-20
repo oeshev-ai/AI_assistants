@@ -3544,10 +3544,8 @@ async def _assistant_screen(
     from app.infra.demo_pass import is_demo_user
 
     if is_demo_user():
-        from app.bot.screens.demo_fixtures import demo_assistants_markup
-        from app.infra.settings import get_settings
-
-        return demo_assistants_markup(get_settings().demo_persona_id)
+        profile = _demo_profile()
+        return screens._assistants_markup([profile], profile.id)
     profiles = await storage.list_assistants(chat_id)
     active = await storage.get_active_assistant(chat_id)
     active_id = active.id if active is not None else ""
@@ -3674,6 +3672,18 @@ async def _profile_for_ui(
     assistant_id: str | None,
 ) -> AssistantProfile | None:
     """Профиль с кнопки экрана. Без id — активная персона (старые сообщения)."""
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        try:
+            profile = _demo_profile()
+        except AssistantStorageError as exc:
+            await query.answer(exc.message, show_alert=True)
+            return None
+        if assistant_id and assistant_id != profile.id:
+            await query.answer("Персона не найдена", show_alert=True)
+            return None
+        return profile
     if not assistant_id:
         try:
             return await _active_profile(message.chat.id, storage)
@@ -3685,11 +3695,11 @@ async def _profile_for_ui(
     except AssistantStorageError as exc:
         await query.answer(exc.message, show_alert=True)
         return None
-    profile = next((item for item in profiles if item.id == assistant_id), None)
-    if profile is None:
+    found = next((item for item in profiles if item.id == assistant_id), None)
+    if found is None:
         await query.answer("Персона не найдена", show_alert=True)
         return None
-    return profile
+    return found
 
 
 async def _finish_topic_delete(

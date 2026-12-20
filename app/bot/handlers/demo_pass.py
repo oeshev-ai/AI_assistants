@@ -6,8 +6,9 @@ import asyncio
 from datetime import UTC, datetime
 
 import structlog
-from aiogram.types import CallbackQuery, User
+from aiogram.types import CallbackQuery, Message, User
 
+from app.bot.constants import AssistantStorage, FSMContext, TopicHistoryStorage
 from app.bot.screens.demo_pass import (
     demo_active_text,
     demo_allowlist_text,
@@ -17,7 +18,14 @@ from app.bot.screens.demo_pass import (
     demo_unavailable_text,
 )
 from app.infra.access import is_user_allowed, parse_allowed_user_ids
-from app.infra.demo_pass import demo_pass_enabled, demo_pass_store
+from app.infra.demo_pass import (
+    demo_pass_enabled,
+    demo_pass_store,
+    reset_demo_actor,
+    reset_demo_mode,
+    set_demo_actor,
+    set_demo_mode,
+)
 from app.infra.metrics import note_demo_pass_denied, note_demo_pass_issued
 from app.infra.settings import get_settings
 
@@ -52,7 +60,40 @@ async def on_demo_full(query: CallbackQuery) -> None:
     await query.message.answer(text, reply_markup=contact_markup(offer_full=False))
 
 
-async def on_demo_pass_request(query: CallbackQuery) -> None:
+async def _attach_demo_menu(
+    query: CallbackQuery,
+    user_id: int,
+    state: FSMContext | None,
+    assistant_storage: AssistantStorage | None,
+    topic_storage: TopicHistoryStorage | None,
+) -> None:
+    """Ставит нижние «Персоны»/«Темы»: до pass их у постороннего не было."""
+    message = query.message
+    if (
+        not isinstance(message, Message)
+        or state is None
+        or assistant_storage is None
+        or topic_storage is None
+    ):
+        return
+    from app.bot import runtime as R
+
+    mode = set_demo_mode(True)
+    actor = set_demo_actor(user_id)
+    try:
+        menu = await R._menu_for(message.chat.id, assistant_storage, topic_storage)
+        await R._apply_reply_menu(message, menu, state)
+    finally:
+        reset_demo_actor(actor)
+        reset_demo_mode(mode)
+
+
+async def on_demo_pass_request(
+    query: CallbackQuery,
+    state: FSMContext | None = None,
+    assistant_storage: AssistantStorage | None = None,
+    topic_storage: TopicHistoryStorage | None = None,
+) -> None:
     """Кнопка «Демо-доступ». Allowlist-пользователю pass не выдаётся."""
     user = query.from_user
     user_id = user.id if user is not None else None
@@ -73,14 +114,17 @@ async def on_demo_pass_request(query: CallbackQuery) -> None:
     if result == "ok":
         note_demo_pass_issued()
         logger.info("demo_pass_issued", platform="telegram")
-        state = await demo_pass_store.state(user_id)
+        pass_state = await demo_pass_store.state(user_id)
         await query.answer()
         if query.message is not None:
             from app.bot.screens.demo_fixtures import tour_entry_markup
 
             await query.message.answer(
-                demo_granted_text(state),
+                demo_granted_text(pass_state),
                 reply_markup=tour_entry_markup(offer_demo=False),
+            )
+            await _attach_demo_menu(
+                query, user_id, state, assistant_storage, topic_storage
             )
         _schedule_lead(query, user_id, user)
         return
@@ -88,8 +132,12 @@ async def on_demo_pass_request(query: CallbackQuery) -> None:
     note_demo_pass_denied(result)
     logger.info("demo_pass_denied", reason=result)
     if result == "active":
-        state = await demo_pass_store.state(user_id)
-        text = demo_active_text(state) if state is not None else demo_unavailable_text()
+        pass_state = await demo_pass_store.state(user_id)
+        text = (
+            demo_active_text(pass_state)
+            if pass_state is not None
+            else demo_unavailable_text()
+        )
     elif result == "cooldown":
         text = demo_cooldown_text()
     elif result == "global_cap":

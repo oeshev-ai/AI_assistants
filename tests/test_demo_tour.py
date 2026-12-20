@@ -392,3 +392,66 @@ async def test_upsert_screen_injects_demo_banner() -> None:
     assert message.answers
     assert message.answers[0].startswith(DEMO_BANNER)
     assert "тело экрана" in message.answers[0]
+
+
+@pytest.mark.asyncio
+async def test_demo_personas_screen_lists_own_persona(demo_env: None) -> None:
+    from app.bot import runtime as R
+
+    token = set_demo_mode(True)
+    try:
+        text, markup = await R._assistant_screen(9, _Boom())  # type: ignore[arg-type]
+    finally:
+        reset_demo_mode(token)
+    callbacks = [
+        button.callback_data
+        for row in markup.inline_keyboard
+        for button in row
+        if button.callback_data
+    ]
+    assert "Активный" in text
+    assert any(item.startswith("asst:use:") for item in callbacks)
+    assert not any(item.startswith("preset:view:") for item in callbacks)
+
+
+@pytest.mark.asyncio
+async def test_profile_for_ui_uses_demo_persona(demo_env: None) -> None:
+    from app.bot import runtime as R
+
+    query = _tg_callback(9, "picker:done:helper")
+    token = set_demo_mode(True)
+    try:
+        profile = await R._profile_for_ui(
+            query,
+            query.message,
+            _Boom(),
+            "helper",  # type: ignore[arg-type]
+        )
+        missing = await R._profile_for_ui(
+            query,
+            query.message,
+            _Boom(),
+            "other",  # type: ignore[arg-type]
+        )
+    finally:
+        reset_demo_mode(token)
+    assert profile is not None
+    assert profile.id == "helper"
+    assert missing is None
+    assert query.answers[-1][0] == "Персона не найдена"
+
+
+def test_document_showcase_explains_the_sample() -> None:
+    from app.bot.screens.demo_fixtures import (
+        media_document_showcase_text,
+        media_showcase_text,
+    )
+
+    photo = media_showcase_text()
+    document = media_document_showcase_text("отчёт.pdf")
+    assert "STT" not in photo
+    assert "docs/screenshots" not in photo
+    assert "Художник" in photo
+    assert "отчёт.pdf" in document
+    assert "Аналитик документов" in document
+    assert "учебный разбор" in document

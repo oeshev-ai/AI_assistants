@@ -88,12 +88,13 @@ async def on_assistants_page(
     from app.infra.demo_pass import is_demo_user
 
     if is_demo_user():
-        from app.bot.screens.demo_fixtures import demo_assistants_markup
-        from app.infra.settings import get_settings
-
-        text, markup = demo_assistants_markup(get_settings().demo_persona_id, page)
+        profile = R._demo_profile()
         await query.answer()
-        await R._edit_or_answer(query, text, markup)
+        await R._edit_or_answer(
+            query,
+            screens._assistants_text([profile], profile.id, page),
+            screens._assistants_keyboard([profile], profile.id, page),
+        )
         return
     try:
         profiles = await assistant_storage.list_assistants(message.chat.id)

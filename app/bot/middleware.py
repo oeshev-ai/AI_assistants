@@ -200,16 +200,26 @@ class AllowlistMiddleware(BaseMiddleware):
 async def show_demo_media(message: Message) -> None:
     """Витрина медиа: короткий текст и маленький кадр, без провайдера."""
     from app.bot.screens.demo_fixtures import (
+        media_document_showcase_text,
         media_showcase_photo,
         tour_entry_markup,
     )
 
-    caption = (
-        with_demo_banner(media_showcase_text())
-        if get_settings().demo_tour_fixtures
-        else DEMO_MEDIA_DENIED
-    )
     markup = tour_entry_markup(offer_demo=False)
+    fixtures_on = get_settings().demo_tour_fixtures
+    document = getattr(message, "document", None)
+    if document is not None:
+        filename = str(getattr(document, "file_name", "") or "")
+        text = (
+            media_document_showcase_text(filename) if fixtures_on else DEMO_MEDIA_DENIED
+        )
+        body = with_demo_banner(text) if fixtures_on else text
+        await message.answer(body, reply_markup=markup)
+        note_demo_tour_fixture("media")
+        return
+    caption = (
+        with_demo_banner(media_showcase_text()) if fixtures_on else DEMO_MEDIA_DENIED
+    )
     photo = media_showcase_photo()
     answer_photo = getattr(message, "answer_photo", None)
     if photo is not None and callable(answer_photo):
