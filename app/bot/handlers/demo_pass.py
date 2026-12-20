@@ -24,6 +24,7 @@ from app.infra.settings import get_settings
 logger = structlog.get_logger("bot.demo_pass")
 
 _LEAD_TIMEOUT_SECONDS = 5.0
+_lead_tasks: set[asyncio.Task[None]] = set()
 
 
 def _username_of(user: User | None) -> str:
@@ -57,7 +58,7 @@ async def on_demo_pass_request(query: CallbackQuery) -> None:
         await query.answer()
         if query.message is not None:
             await query.message.answer(demo_granted_text(state))
-        await _notify_lead(query, user_id, user)
+        _schedule_lead(query, user_id, user)
         return
 
     note_demo_pass_denied(result)
@@ -74,6 +75,20 @@ async def on_demo_pass_request(query: CallbackQuery) -> None:
     await query.answer()
     if query.message is not None:
         await query.message.answer(text)
+
+
+def _schedule_lead(query: CallbackQuery, user_id: int, user: User | None) -> None:
+    """Лид уходит в фон: таймаут отправки не держит callback."""
+    task = asyncio.create_task(_notify_lead(query, user_id, user))
+    _lead_tasks.add(task)
+    task.add_done_callback(_lead_tasks.discard)
+
+
+async def flush_lead_tasks() -> None:
+    """Дождаться фоновых лидов. Нужен тестам и аккуратному shutdown."""
+    pending = list(_lead_tasks)
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
 
 
 async def _notify_lead(query: CallbackQuery, user_id: int, user: User | None) -> None:

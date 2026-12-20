@@ -478,11 +478,13 @@ async def on_shutdown(dispatcher: Dispatcher) -> None:
             await notice_task
         except asyncio.CancelledError:
             pass
+    from app.bot.handlers.demo_pass import flush_lead_tasks
     from app.memory.extract_jobs import bind_fact_store, drain_memory_extract
     from app.memory.file_storage import bind_file_store
     from app.memory.retrieve import drain_memory_touches
     from app.memory.storage import MemoryFactStorage
 
+    await flush_lead_tasks()
     await drain_memory_touches()
     await drain_memory_extract()
     bind_fact_store(None)

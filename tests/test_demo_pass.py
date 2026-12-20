@@ -12,7 +12,7 @@ import respx
 from aiogram.types import CallbackQuery, Message
 from fakeredis import FakeAsyncRedis
 
-from app.bot.handlers.demo_pass import on_demo_pass_request
+from app.bot.handlers.demo_pass import flush_lead_tasks, on_demo_pass_request
 from app.bot.handlers.media import handle_photo
 from app.bot.middleware import AllowlistMiddleware, DemoLimitMiddleware
 from app.bot.screens.demo_pass import DEMO_MEDIA_DENIED
@@ -450,6 +450,7 @@ async def test_metrics_issue_deny_turn(redis_client: Any, demo_env: None) -> Non
     denied_before = _counter(DEMO_PASS_DENIED, reason="cooldown")
     query = _Callback(77, "demo_pass:request")
     await on_demo_pass_request(query)  # type: ignore[arg-type]
+    await flush_lead_tasks()
     assert _counter(DEMO_PASS_ISSUED) == issued_before + 1
     store = demo_pass_store
     left = await store.consume(77)
@@ -461,6 +462,7 @@ async def test_metrics_issue_deny_turn(redis_client: Any, demo_env: None) -> Non
     await redis_client.delete("demo:pass:77")
     query2 = _Callback(77, "demo_pass:request")
     await on_demo_pass_request(query2)  # type: ignore[arg-type]
+    await flush_lead_tasks()
     assert _counter(DEMO_PASS_DENIED, reason="cooldown") == denied_before + 1
 
 
@@ -472,12 +474,14 @@ async def test_lead_once_and_send_failure_does_not_break(
     reset_settings_cache()
     query = _Callback(88, "demo_pass:request")
     await on_demo_pass_request(query)  # type: ignore[arg-type]
+    await flush_lead_tasks()
     assert query.bot.sent
     assert query.bot.sent[0][0] == 555
     assert "id: 88" in query.bot.sent[0][1]
     query_again = _Callback(88, "demo_pass:request")
     query_again.bot = query.bot
     await on_demo_pass_request(query_again)  # type: ignore[arg-type]
+    await flush_lead_tasks()
     assert len(query.bot.sent) == 1
 
     monkeypatch.setenv("DEMO_LEAD_NOTIFY_CHAT_ID", "555")
@@ -485,6 +489,7 @@ async def test_lead_once_and_send_failure_does_not_break(
     failing = _Callback(89, "demo_pass:request")
     failing.bot.fail = True
     await on_demo_pass_request(failing)  # type: ignore[arg-type]
+    await flush_lead_tasks()
     assert failing.message.answers
     assert "Демо открыто" in failing.message.answers[0][0]
 
@@ -611,3 +616,243 @@ async def test_exhausted_pass_skips_budget_reserve(
     assert await redis_client.get(f"cost:day:{day}") is None
     assert message.answers
     assert "закончились" in message.answers[0][0]
+
+
+def _markup_callbacks(markup: Any) -> list[str]:
+    found: list[str] = []
+    rows = getattr(markup, "inline_keyboard", None) or []
+    for row in rows:
+        for button in row:
+            data = getattr(button, "callback_data", None)
+            if data:
+                found.append(str(data))
+    return found
+
+
+async def _screen_factory_callbacks() -> set[str]:
+    from datetime import UTC, datetime
+
+    from app.bot.screens.assistants import _assistants_keyboard
+    from app.bot.screens.demo_pass import demo_request_markup
+    from app.bot.screens.draft import _draft_models_keyboard, _icons_keyboard
+    from app.bot.screens.memory import (
+        _delete_confirm_markup,
+        _files_markup,
+        _memory_forget_markup,
+        _memory_home_markup,
+        _memory_markup,
+        _stats_markup,
+    )
+    from app.bot.screens.presets import _preset_preview_parts, _presets_keyboard
+    from app.bot.screens.settings import (
+        _model_picker_parts,
+        _settings_hub_view,
+        _settings_persona_view,
+    )
+    from app.bot.screens.topics import _topics_keyboard
+    from app.llm.assist_ai import AssistAIClient, AssistAIConfig
+    from app.memory.storage import StoredFact
+    from app.storage.assistant_presets import ASSISTANT_PRESETS
+    from app.storage.assistant_storage import AssistantProfile
+
+    profile = AssistantProfile(
+        id="persona",
+        name="Стандартный",
+        system_prompt="Ты тестовый помощник.",
+        voice_mode="off",
+    )
+    profiles = [
+        AssistantProfile(
+            id=f"p{index:02d}",
+            name=f"Персона {index}",
+            system_prompt="Ты тестовый помощник.",
+        )
+        for index in range(12)
+    ]
+    topics = [{"id": f"t{index:02d}", "name": f"Тема {index}"} for index in range(12)]
+    now = datetime.now(UTC)
+    fact = StoredFact(
+        id="fact1",
+        user_id=1,
+        fact="любит чай",
+        embedding=(0.1, 0.2),
+        embedding_model="test",
+        source_kind="chat",
+        source_ref=None,
+        confidence=1.0,
+        status="active",
+        superseded_by=None,
+        created_at=now,
+        last_used_at=now,
+    )
+    files = [
+        type(
+            "FileRow",
+            (),
+            {
+                "id": f"f{index}",
+                "filename": f"doc{index}.txt",
+                "size_bytes": 12,
+                "status": "ready",
+                "error_code": None,
+                "created_at": now,
+            },
+        )()
+        for index in range(12)
+    ]
+    client = AssistAIClient(AssistAIConfig(proxyapi_key="proxy-test"))
+    callbacks: set[str] = set()
+    try:
+        markups: list[Any] = [
+            _assistants_keyboard(profiles, "p00", 0),
+            _assistants_keyboard(profiles, "p00", 1),
+            _topics_keyboard(topics, "t00", 0, assistant_id="persona"),
+            _topics_keyboard(topics, "t00", 1, assistant_id="persona"),
+            _presets_keyboard(0),
+            _presets_keyboard(1),
+            _settings_hub_view(profile)[1],
+            _settings_persona_view(profile, client)[1],
+            _model_picker_parts(profile, client, "text")[1],
+            _model_picker_parts(profile, client, "image")[1],
+            _model_picker_parts(profile, client, "tts")[1],
+            _model_picker_parts(profile, client, "video")[1],
+            _model_picker_parts(profile, client, "chat")[1],
+            _memory_home_markup()[1],
+            _memory_markup([fact] * 12, 0)[1],
+            _memory_markup([fact] * 12, 1)[1],
+            _files_markup(files, 0, limit=50)[1],
+            _files_markup(files, 1, limit=50)[1],
+            _stats_markup(
+                active=1,
+                superseded=0,
+                files_by_status={"ready": 1},
+                size_bytes=12,
+                chunks=1,
+                cleaned="сегодня",
+            )[1],
+            _memory_forget_markup()[1],
+            _delete_confirm_markup("удалить?", "mem:del:0:fact1", "mem:list")[1],
+            _draft_models_keyboard({}),
+            _icons_keyboard("set_icon", "🙂", done="picker:done:persona"),
+            _icons_keyboard("asst:new_icon", "🙂", done="asst:new_icon_back"),
+            demo_request_markup(offer_button=True),
+            _preset_preview_parts(ASSISTANT_PRESETS[0], client)[1],
+        ]
+        for markup in markups:
+            if markup is not None:
+                callbacks.update(_markup_callbacks(markup))
+        return callbacks
+    finally:
+        await client.close()
+
+
+def _is_demo_read_callback(data: str) -> bool:
+    if data in {"demo_pass:request", "settings:open", "settings:close", "topic:done"}:
+        return True
+    return data.startswith("topic_page:")
+
+
+@pytest.mark.asyncio
+async def test_screen_factory_callbacks_are_classified(demo_env: None) -> None:
+    from app.bot.middleware import _demo_callback_denial
+    from app.bot.screens.demo_pass import (
+        DEMO_MEMORY_DENIED,
+        DEMO_PERSONA_DENIED,
+        DEMO_TOPIC_DENIED,
+    )
+
+    known_denials = {DEMO_MEMORY_DENIED, DEMO_PERSONA_DENIED, DEMO_TOPIC_DENIED}
+    callbacks = await _screen_factory_callbacks()
+    assert callbacks
+    unclassified: list[str] = []
+    drifted: list[str] = []
+    for data in sorted(callbacks):
+        denial = _demo_callback_denial(data)
+        if _is_demo_read_callback(data):
+            if denial is not None:
+                drifted.append(f"{data} expected read, got {denial!r}")
+            continue
+        if denial is None:
+            unclassified.append(data)
+        elif denial not in known_denials:
+            drifted.append(f"{data} unknown denial {denial!r}")
+    assert unclassified == []
+    assert drifted == []
+    assert _demo_callback_denial("asst_page:1") == DEMO_PERSONA_DENIED
+    assert _demo_callback_denial("preset_page:1") == DEMO_PERSONA_DENIED
+
+
+@pytest.mark.asyncio
+async def test_demo_limit_flag_off_is_noop(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEMO_PASS_ENABLED", "0")
+    reset_settings_cache()
+    middleware = DemoLimitMiddleware()
+    photo = _tg_message(5)
+    photo.photo = [object()]
+    seen: list[str] = []
+
+    async def _handler(event: object, data: dict[str, Any]) -> str:
+        seen.append("ok")
+        return "ok"
+
+    assert await middleware(_handler, photo, {"is_demo": False}) == "ok"
+    assert seen == ["ok"]
+    assert photo.answers == []
+
+
+def test_demo_history_capped_at_ten(
+    demo_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.bot import models as M
+    from app.storage.assistant_storage import AssistantProfile
+
+    monkeypatch.setenv("MAX_HISTORY_LENGTH", "20")
+    reset_settings_cache()
+    profile = AssistantProfile(
+        id="persona",
+        name="Стандартный",
+        system_prompt="Ты тестовый помощник.",
+    )
+    token = set_demo_mode(True)
+    try:
+        assert M._history_limit(profile) == 10
+    finally:
+        reset_demo_mode(token)
+    assert M._history_limit(profile) == 20
+
+
+@pytest.mark.asyncio
+async def test_demo_voice_does_not_consume_quota(
+    redis_client: Any, demo_env: None
+) -> None:
+    store = DemoPassStore()
+    store.attach_redis(redis_client)
+    assert await store.issue(61) == "ok"
+    token = set_demo_mode(True)
+    voice = _Message(61)
+    voice.voice = type("V", (), {"duration": 1, "file_size": 10})()
+    try:
+        from app.bot.handlers.chat import handle_voice
+
+        await handle_voice(
+            voice,  # type: ignore[arg-type]
+            assistant=None,  # type: ignore[arg-type]
+            topic_storage=None,  # type: ignore[arg-type]
+            assistant_storage=None,  # type: ignore[arg-type]
+            state=None,  # type: ignore[arg-type]
+        )
+        state = await store.state(61)
+        assert state is not None
+        assert state.messages_left == 20
+        left = await store.consume(61)
+        assert left == 19
+    finally:
+        reset_demo_mode(token)
+
+
+def test_until_clock_is_utc() -> None:
+    from app.bot.screens.demo_pass import demo_granted_text
+    from app.infra.demo_pass import PassState
+
+    text = demo_granted_text(PassState(messages_left=3, expires_in=60))
+    assert "UTC" in text

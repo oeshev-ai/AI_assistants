@@ -212,6 +212,17 @@ class DemoPassStore:
         except (TypeError, ValueError):
             return None
 
+    async def has_pass(self, user_id: int) -> bool:
+        """Один ``EXISTS``: жив ли ключ pass. Для отсечения посторонних."""
+        redis = self._client()
+        if redis is None:
+            return False
+        try:
+            return bool(await redis.exists(_pass_key(user_id)))
+        except Exception:
+            logger.exception("demo_pass_exists_failed")
+            return False
+
     async def state(self, user_id: int) -> PassState | None:
         redis = self._client()
         if redis is None:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from app.bot.constants import InlineKeyboardButton, InlineKeyboardMarkup
 from app.infra.demo_pass import DEMO_REQUEST_CALLBACK, PassState
@@ -35,8 +35,8 @@ def demo_request_markup(*, offer_button: bool) -> InlineKeyboardMarkup | None:
 
 
 def _until_clock(expires_in: int) -> str:
-    when = datetime.now() + timedelta(seconds=max(0, expires_in))
-    return when.strftime("%H:%M")
+    when = datetime.now(UTC) + timedelta(seconds=max(0, expires_in))
+    return when.strftime("%H:%M UTC")
 
 
 def demo_rules_text() -> str:

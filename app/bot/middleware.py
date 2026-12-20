@@ -9,6 +9,7 @@ import structlog
 from aiogram import BaseMiddleware
 from aiogram.types import CallbackQuery, Message, TelegramObject
 
+from app.bot.constants import _MENU_ASSISTANTS, _MENU_TOPICS
 from app.bot.screens.demo_pass import (
     DEMO_MEDIA_DENIED,
     DEMO_MEMORY_DENIED,
@@ -49,6 +50,7 @@ _PERSONA_PREFIXES = (
     "settings:persona",
     "set_",
     "video:",
+    "video_menu",
     "voice_",
     "picker:",
     "history_menu",
@@ -140,18 +142,27 @@ class AllowlistMiddleware(BaseMiddleware):
         if demo_pass_enabled() and _is_demo_request(event):
             return await handler(event, data)
 
+        has_pass = False
         if demo_pass_enabled() and user_id is not None:
-            state = await demo_pass_store.state(user_id)
-            if state is not None:
-                data["is_demo"] = True
-                set_demo_mode(True)
-                return await handler(event, data)
+            has_pass = await demo_pass_store.has_pass(user_id)
+            if has_pass:
+                state = await demo_pass_store.state(user_id)
+                if state is not None:
+                    data["is_demo"] = True
+                    set_demo_mode(True)
+                    return await handler(event, data)
 
         logger.warning("allowlist_denied", user_id=user_id)
-        await self._deny(event, user_id)
+        await self._deny(event, user_id, has_pass=has_pass)
         return None
 
-    async def _deny(self, event: TelegramObject, user_id: int | None) -> None:
+    async def _deny(
+        self,
+        event: TelegramObject,
+        user_id: int | None,
+        *,
+        has_pass: bool = False,
+    ) -> None:
         if not demo_pass_enabled():
             await self._deny_legacy(event)
             return
@@ -160,11 +171,12 @@ class AllowlistMiddleware(BaseMiddleware):
         reason = "no_pass"
         if user_id is not None:
             cooldown = await demo_pass_store.cooldown_active(user_id)
-            state = await demo_pass_store.state(user_id)
-            if state is not None:
-                remaining = state.messages_left
-                if state.messages_left <= 0:
-                    reason = "exhausted"
+            if has_pass:
+                state = await demo_pass_store.state(user_id)
+                if state is not None:
+                    remaining = state.messages_left
+                    if state.messages_left <= 0:
+                        reason = "exhausted"
             elif cooldown:
                 reason = "expired"
         note_demo_pass_denied(reason)
@@ -228,13 +240,13 @@ class DemoLimitMiddleware(BaseMiddleware):
                     logger.exception("demo_media_deny_failed")
                 return None
             text = (event.text or "").strip()
-            if text.startswith("Персоны [") or text.startswith("Персоны ("):
+            if text.startswith((f"{_MENU_ASSISTANTS} [", f"{_MENU_ASSISTANTS} (")):
                 try:
                     await event.answer(DEMO_PERSONA_DENIED)
                 except Exception:
                     logger.exception("demo_persona_deny_failed")
                 return None
-            if text.startswith("Темы [") or text.startswith("Темы ("):
+            if text.startswith((f"{_MENU_TOPICS} [", f"{_MENU_TOPICS} (")):
                 try:
                     await event.answer(DEMO_TOPIC_DENIED)
                 except Exception:
