@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -153,6 +154,8 @@ async def test_issue_ok_creates_pass_with_ttl_and_counter(
     assert state.messages_left == 20
     assert 0 < state.expires_in <= 1800
     assert await redis_client.ttl("demo:pass:42") > 0
+    hour_key = f"demo:issues:{datetime.now(UTC).strftime('%Y%m%d%H')}"
+    assert await redis_client.ttl(hour_key) > 0
     assert await store.issue(42) == "active"
     assert await store.cooldown_active(42)
 
@@ -387,6 +390,7 @@ async def test_demo_budget_independent_and_release(
         await tracker.release_reservation(21)
         user_key = f"cost:user:21:day:{tracker._day_key()}"
         assert await redis_client.get(user_key) is None
+        assert await redis_client.get(f"cost:day:{tracker._day_key()}") is None
     finally:
         reset_demo_mode(token)
         set_billing_user(None)
@@ -522,3 +526,88 @@ async def test_demo_limit_blocks_media_callback(demo_env: None) -> None:
     assert seen == []
     query = _tg_callback(5, "asst:use:helper")
     assert await middleware(_handler, query, {"is_demo": True}) is None
+
+
+@pytest.mark.asyncio
+async def test_demo_spend_does_not_eat_client_daily_budget(
+    redis_client: Any, demo_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "0.05")
+    monkeypatch.setenv("LLM_USER_DAILY_BUDGET_USD", "10")
+    monkeypatch.setenv("DEMO_USER_DAILY_BUDGET_USD", "0.20")
+    reset_settings_cache()
+    tracker = CostTracker()
+    tracker.attach_redis(redis_client)
+    await tracker.record(kind="chat", amount_usd=0.05, user_id=1)
+    day = tracker._day_key()
+    assert float(await redis_client.get(f"cost:day:{day}")) == pytest.approx(0.05)
+
+    token = set_demo_mode(True)
+    set_billing_user(31)
+    try:
+        await tracker.check_budget(31, estimated=0.04)
+        await tracker.record(kind="chat", amount_usd=0.04, user_id=31)
+        await tracker.release_reservation(31)
+    finally:
+        reset_demo_mode(token)
+        set_billing_user(None)
+
+    assert float(await redis_client.get(f"cost:day:{day}")) == pytest.approx(0.05)
+    assert float(await redis_client.get(f"demo:global:{day}")) == pytest.approx(0.04)
+    assert await redis_client.get(f"cost:user:31:day:{day}") is None
+    with pytest.raises(BudgetExceededError):
+        await tracker.check_budget(1, estimated=0.01)
+
+
+@pytest.mark.asyncio
+async def test_exhausted_pass_skips_budget_reserve(
+    redis_client: Any, demo_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from app.bot import runtime as R
+    from app.infra.cost_tracker import cost_tracker
+
+    store = DemoPassStore()
+    store.attach_redis(redis_client)
+    demo_pass_store.attach_redis(redis_client)
+    assert await store.issue(41) == "ok"
+    for _ in range(20):
+        assert await store.consume(41) is not None
+    assert await store.consume(41) is None
+
+    reserved: list[float] = []
+
+    async def _spy(*_args: object, **kwargs: object) -> None:
+        estimated = kwargs.get("estimated", 0.0)
+        reserved.append(
+            float(estimated) if isinstance(estimated, (int, float)) else 0.0
+        )
+
+    monkeypatch.setattr(R.cost_tracker, "check_budget", _spy)
+    monkeypatch.setattr(cost_tracker, "check_budget", _spy)
+    cost_tracker.attach_redis(redis_client)
+
+    message = _Message(41, "ещё вопрос")
+    token = set_demo_mode(True)
+    set_billing_user(41)
+    try:
+        await R._process_user_message_locked(
+            message,  # type: ignore[arg-type]
+            SimpleNamespace(),  # type: ignore[arg-type]
+            SimpleNamespace(),  # type: ignore[arg-type]
+            SimpleNamespace(),  # type: ignore[arg-type]
+            SimpleNamespace(),  # type: ignore[arg-type]
+            user_text="ещё вопрос",
+        )
+    finally:
+        reset_demo_mode(token)
+        set_billing_user(None)
+        cost_tracker.attach_redis(None)
+
+    assert reserved == []
+    day = cost_tracker._day_key()
+    assert await redis_client.get(f"demo:budget:41:{day}") is None
+    assert await redis_client.get(f"cost:day:{day}") is None
+    assert message.answers
+    assert "закончились" in message.answers[0][0]

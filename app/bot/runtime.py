@@ -1798,16 +1798,6 @@ async def _process_user_message_locked(
         UploadRequestContext(chat_id=chat_id, user_id=user_id)
     )
     try:
-        try:
-            await cost_tracker.check_budget(
-                user_id,
-                cost_tracker.estimate_chat_cost(
-                    input_chars=len(user_text), output_chars=500
-                ),
-            )
-        except BudgetExceededError as exc:
-            await message.answer(exc.message)
-            return
         demo_left: int | None = None
         from app.infra.demo_pass import is_demo_user
 
@@ -1818,7 +1808,6 @@ async def _process_user_message_locked(
 
             demo_left = await demo_pass_store.consume(user_id)
             if demo_left is None:
-                await cost_tracker.release_reservation(user_id)
                 cooldown = await demo_pass_store.cooldown_active(user_id)
                 pass_state = await demo_pass_store.state(user_id)
                 reason = "exhausted" if pass_state is not None else "expired"
@@ -1835,6 +1824,16 @@ async def _process_user_message_locked(
                 )
                 return
             note_demo_turn()
+        try:
+            await cost_tracker.check_budget(
+                user_id,
+                cost_tracker.estimate_chat_cost(
+                    input_chars=len(user_text), output_chars=500
+                ),
+            )
+        except BudgetExceededError as exc:
+            await message.answer(exc.message)
+            return
         try:
             profile = await _active_profile(chat_id, assistant_storage)
             topic_id = await _active_topic(chat_id, profile.id, topic_storage)

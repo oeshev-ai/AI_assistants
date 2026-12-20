@@ -46,8 +46,8 @@ end
 if redis.call('EXISTS', KEYS[2]) == 1 then
   return 'cooldown'
 end
+redis.call('SET', KEYS[3], 0, 'EX', ARGV[4], 'NX')
 local n = redis.call('INCR', KEYS[3])
-redis.call('EXPIRE', KEYS[3], ARGV[4], 'NX')
 if n > tonumber(ARGV[3]) then
   redis.call('DECR', KEYS[3])
   return 'global_cap'
