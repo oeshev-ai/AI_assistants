@@ -36,6 +36,7 @@ DEMO_BLOCKED_TOOLS = frozenset(
 )
 
 _is_demo: ContextVar[bool] = ContextVar("demo_pass_is_demo", default=False)
+_demo_actor: ContextVar[int | None] = ContextVar("demo_pass_actor", default=None)
 
 # KEYS: pass, cooldown, hourly issues.
 # ARGV: pass_ttl, messages, max_issues, hour_ttl, issued_at, cooldown_ttl.
@@ -93,6 +94,25 @@ def set_demo_mode(enabled: bool) -> Token[bool]:
 
 def reset_demo_mode(token: Token[bool]) -> None:
     _is_demo.reset(token)
+
+
+def set_demo_actor(user_id: int | None) -> Token[int | None]:
+    """Id пользователя песочницы. В MAX/VK он не равен id чата."""
+    return _demo_actor.set(user_id)
+
+
+def reset_demo_actor(token: Token[int | None]) -> None:
+    _demo_actor.reset(token)
+
+
+def demo_actor_id(*, chat_id: int, user_id: int | None = None) -> int:
+    """Ключ песочницы — user_id, не chat_id."""
+    if user_id is not None:
+        return user_id
+    actor = _demo_actor.get()
+    if actor is not None:
+        return actor
+    return chat_id
 
 
 def is_demo_user() -> bool:

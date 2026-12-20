@@ -90,10 +90,15 @@ async def on_topics_page(
     from app.infra.demo_pass import is_demo_user
 
     if is_demo_user():
+        from app.infra.demo_pass import demo_actor_id
         from app.infra.demo_sandbox import demo_sandbox
 
-        topics = await demo_sandbox.list_topics(message.chat.id)
-        active = await demo_sandbox.active_topic(message.chat.id)
+        sandbox_uid = demo_actor_id(
+            chat_id=message.chat.id,
+            user_id=query.from_user.id if query.from_user else None,
+        )
+        topics = await demo_sandbox.list_topics(sandbox_uid)
+        active = await demo_sandbox.active_topic(sandbox_uid)
         await query.answer()
         await R._edit_or_answer(
             query,
@@ -271,7 +276,13 @@ async def on_topic_use(
         from app.infra.metrics import note_demo_tour_fixture
 
         try:
-            await demo_sandbox.set_active_topic(chat_id, topic_id)
+            from app.infra.demo_pass import demo_actor_id
+
+            sandbox_uid = demo_actor_id(
+                chat_id=chat_id,
+                user_id=query.from_user.id if query.from_user else None,
+            )
+            await demo_sandbox.set_active_topic(sandbox_uid, topic_id)
         except ValueError:
             await query.answer("Тема не найдена.", show_alert=True)
             return

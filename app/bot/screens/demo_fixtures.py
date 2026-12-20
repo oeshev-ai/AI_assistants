@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
-from app.bot.constants import InlineKeyboardButton, InlineKeyboardMarkup
+import base64
+
+from app.bot.constants import (
+    BufferedInputFile,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+)
 from app.bot.screens.assistants import _assistants_text
 from app.bot.screens.demo_pass import AUTHOR_CONTACT
+from app.infra.demo_pass import DEMO_REQUEST_CALLBACK
 from app.infra.demo_sandbox import SANDBOX_HISTORY
 from app.storage.assistant_presets import (
     ASSISTANT_PRESETS,
@@ -121,11 +128,46 @@ def contact_markup() -> InlineKeyboardMarkup:
             [
                 InlineKeyboardButton(
                     text="Полная версия",
-                    callback_data="settings:close",
+                    callback_data="demo:full",
                 )
-            ]
+            ],
+            [
+                InlineKeyboardButton(
+                    text="Написать автору",
+                    url="https://t.me/OEShevchenko",
+                )
+            ],
         ]
     )
+
+
+def tour_entry_markup(*, offer_demo: bool) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    if offer_demo:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="Демо-доступ",
+                    callback_data=DEMO_REQUEST_CALLBACK,
+                )
+            ]
+        )
+    rows.extend(contact_markup().inline_keyboard)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+# 64×64 PNG, сильно меньше лимита витрины 200 КБ. Файл *.png в git не кладём.
+_DEMO_TOUR_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsItjJtMZ1Qi+"
+    "hcEKLNXzWgQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQELgtQSi"
+    "EPtYVDTgAAAABJRU5ErkJggg=="
+)
+
+
+def media_showcase_photo() -> BufferedInputFile | None:
+    if len(_DEMO_TOUR_PNG) > 200_000:
+        return None
+    return BufferedInputFile(_DEMO_TOUR_PNG, filename="demo_tour.png")
 
 
 def preset_by_id(preset_id: str) -> AssistantPreset | None:

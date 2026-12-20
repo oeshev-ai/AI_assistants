@@ -33,6 +33,25 @@ def _username_of(user: User | None) -> str:
     return (user.username or "").strip()
 
 
+async def on_demo_full(query: CallbackQuery) -> None:
+    """Экран «что снимает полная версия». Доступен и без pass."""
+    from app.bot.screens.demo_fixtures import (
+        contact_markup,
+        full_version_text,
+        with_demo_banner,
+    )
+
+    await query.answer()
+    if query.message is None:
+        return
+    text = full_version_text()
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        text = with_demo_banner(text)
+    await query.message.answer(text, reply_markup=contact_markup())
+
+
 async def on_demo_pass_request(query: CallbackQuery) -> None:
     """Кнопка «Демо-доступ». Allowlist-пользователю pass не выдаётся."""
     user = query.from_user
@@ -57,7 +76,12 @@ async def on_demo_pass_request(query: CallbackQuery) -> None:
         state = await demo_pass_store.state(user_id)
         await query.answer()
         if query.message is not None:
-            await query.message.answer(demo_granted_text(state))
+            from app.bot.screens.demo_fixtures import tour_entry_markup
+
+            await query.message.answer(
+                demo_granted_text(state),
+                reply_markup=tour_entry_markup(offer_demo=False),
+            )
         _schedule_lead(query, user_id, user)
         return
 
@@ -74,7 +98,11 @@ async def on_demo_pass_request(query: CallbackQuery) -> None:
         text = demo_unavailable_text()
     await query.answer()
     if query.message is not None:
-        await query.message.answer(text)
+        from app.bot.screens.demo_fixtures import tour_entry_markup
+
+        await query.message.answer(
+            text, reply_markup=tour_entry_markup(offer_demo=False)
+        )
 
 
 def _schedule_lead(query: CallbackQuery, user_id: int, user: User | None) -> None:

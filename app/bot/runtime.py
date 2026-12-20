@@ -197,10 +197,12 @@ async def _menu_for(
         from app.infra.demo_pass import is_demo_user
 
         if is_demo_user():
+            from app.infra.demo_pass import demo_actor_id
             from app.infra.demo_sandbox import demo_sandbox
 
-            topic_id = await demo_sandbox.active_topic(chat_id)
-            topics = await demo_sandbox.list_topics(chat_id)
+            sandbox_uid = demo_actor_id(chat_id=chat_id)
+            topic_id = await demo_sandbox.active_topic(sandbox_uid)
+            topics = await demo_sandbox.list_topics(sandbox_uid)
         elif ensure_topic:
             topic_id = await topic_storage.ensure_active(chat_id, assistant_id, "Общая")
             topics = await topic_storage.list_topics(chat_id, assistant_id)
@@ -236,10 +238,12 @@ async def _prepare_messages(
     from app.infra.demo_pass import is_demo_user
 
     if is_demo_user():
+        from app.infra.demo_pass import demo_actor_id
         from app.infra.demo_sandbox import demo_sandbox
 
-        await demo_sandbox.append_history(chat_id, topic_id, "user", user_text)
-        stored = await demo_sandbox.history(chat_id, topic_id)
+        sandbox_uid = demo_actor_id(chat_id=chat_id)
+        stored = list(await demo_sandbox.history(sandbox_uid, topic_id))
+        stored.append({"role": "user", "content": user_text})
         dialog = _dialog_for_model(stored)
         dialog = _history_for_request(dialog, profile)
         return await _fit_turn_input(
@@ -631,7 +635,11 @@ async def _remember_model_turn(
             role = str(item.get("role") or "")
             content = item.get("content")
             if role and isinstance(content, str) and content:
-                await demo_sandbox.append_history(chat_id, topic_id, role, content)
+                from app.infra.demo_pass import demo_actor_id
+
+                await demo_sandbox.append_history(
+                    demo_actor_id(chat_id=chat_id), topic_id, role, content
+                )
         return
 
     await storage.append_messages(chat_id, assistant_id, topic_id, to_store, limit)
@@ -644,9 +652,10 @@ async def _active_topic(
     from app.infra.demo_pass import is_demo_user
 
     if is_demo_user():
+        from app.infra.demo_pass import demo_actor_id
         from app.infra.demo_sandbox import demo_sandbox
 
-        return await demo_sandbox.active_topic(chat_id)
+        return await demo_sandbox.active_topic(demo_actor_id(chat_id=chat_id))
     return await storage.ensure_active(chat_id, assistant_id, "Общая")
 
 
@@ -1184,14 +1193,19 @@ async def _stream_demo_fixture(
     message: Message, user_text: str, status: Message | None
 ) -> None:
     """Fixture-ответ теми же правками, что обычный стрим. Провайдер не вызывается."""
-    from app.bot.screens.demo_fixtures import fixture_chat_reply, with_demo_banner
+    from app.bot.screens.demo_fixtures import (
+        fixture_chat_reply,
+        tour_entry_markup,
+        with_demo_banner,
+    )
     from app.infra.metrics import note_demo_tour_fixture
 
     reply = with_demo_banner(fixture_chat_reply(user_text))
+    markup = tour_entry_markup(offer_demo=False)
     if status is None:
         status = await message.answer("Готовлю ответ…")
     if status is None or not hasattr(status, "edit_text"):
-        await message.answer(reply)
+        await message.answer(reply, reply_markup=markup)
         note_demo_tour_fixture("chat")
         return
     shown = ""
@@ -1201,6 +1215,10 @@ async def _stream_demo_fixture(
         shown = await _edit_stream(status, chunk, shown)
         if end < len(reply):
             await asyncio.sleep(STREAM_EDIT_INTERVAL)
+    try:
+        await status.edit_text(reply, reply_markup=markup)
+    except Exception:
+        logger.warning("demo_fixture_markup_failed")
     note_demo_tour_fixture("chat")
 
 
@@ -1877,7 +1895,8 @@ async def _process_user_message_locked(
         from app.infra.demo_pass import is_demo_user
 
         if is_demo_user():
-            from app.bot.screens.demo_pass import demo_refusal_text, demo_request_markup
+            from app.bot.screens.demo_fixtures import tour_entry_markup
+            from app.bot.screens.demo_pass import demo_refusal_text
             from app.infra.demo_pass import demo_pass_store
             from app.infra.metrics import note_demo_pass_denied
             from app.infra.settings import get_settings
@@ -1901,7 +1920,7 @@ async def _process_user_message_locked(
                         ),
                         cooldown=cooldown,
                     ),
-                    reply_markup=demo_request_markup(offer_button=not cooldown),
+                    reply_markup=tour_entry_markup(offer_demo=not cooldown),
                 )
                 return
         try:
@@ -3556,10 +3575,12 @@ async def _topics_screen(
     from app.infra.demo_pass import is_demo_user
 
     if is_demo_user():
+        from app.infra.demo_pass import demo_actor_id
         from app.infra.demo_sandbox import demo_sandbox
 
-        topics = await demo_sandbox.list_topics(chat_id)
-        active = await demo_sandbox.active_topic(chat_id)
+        sandbox_uid = demo_actor_id(chat_id=chat_id)
+        topics = await demo_sandbox.list_topics(sandbox_uid)
+        active = await demo_sandbox.active_topic(sandbox_uid)
         return screens._topics_markup(topics, active, assistant_id=assistant_id)
     topics = await storage.list_topics(chat_id, assistant_id)
     active = await storage.get_active_topic(chat_id, assistant_id)

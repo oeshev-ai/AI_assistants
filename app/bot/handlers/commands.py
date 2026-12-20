@@ -51,9 +51,14 @@ async def cmd_start(
         topic_storage,
         ensure_topic=True,
     )
-    await message.answer(
-        welcome_text(search_enabled=bool(get_settings().tavily_api_key))
-    )
+    text = welcome_text(search_enabled=bool(get_settings().tavily_api_key))
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.bot.screens.demo_fixtures import with_demo_banner
+
+        text = with_demo_banner(text)
+    await message.answer(text)
     await R._apply_reply_menu(message, menu, state)
 
 
@@ -66,13 +71,18 @@ async def cmd_help(
     """Справка. Мастер сбрасывает middleware, тему справка не создаёт."""
     menu = await R._menu_for(message.chat.id, assistant_storage, topic_storage)
     settings = get_settings()
-    await message.answer(
-        help_text(
-            memory_enabled=settings.memory_enabled,
-            search_enabled=bool(settings.tavily_api_key),
-            file_facts_enabled=settings.memory_file_facts_enabled,
-        )
+    text = help_text(
+        memory_enabled=settings.memory_enabled,
+        search_enabled=bool(settings.tavily_api_key),
+        file_facts_enabled=settings.memory_file_facts_enabled,
     )
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.bot.screens.demo_fixtures import with_demo_banner
+
+        text = with_demo_banner(text)
+    await message.answer(text)
     await R._apply_reply_menu(message, menu, state)
 
 
@@ -99,11 +109,11 @@ async def cmd_cancel(
     current = await state.get_state()
     if current is None and not had_album and not had_pending:
         await R._apply_reply_menu(message, menu, state)
-        await message.answer("Нечего отменять.")
+        await message.answer(_demo_command_text("Нечего отменять."))
         return
     if current is None:
         await R._apply_reply_menu(message, menu, state)
-        await message.answer("Отменено.")
+        await message.answer(_demo_command_text("Отменено."))
         return
     return_to_settings = current in {
         EditAssistantSG.name.state,
@@ -130,18 +140,30 @@ async def cmd_cancel(
     elif return_to_memory:
         opened = await open_memory(message, state, memory_store)
         if not opened:
-            await message.answer("Отменено.")
+            await message.answer(_demo_command_text("Отменено."))
     elif return_to_files:
         user_id = message.from_user.id if message.from_user else message.chat.id
         if memory_files is not None:
             await open_files(message, state, memory_files, user_id=user_id)
         else:
-            await message.answer("Отменено.")
+            await message.answer(_demo_command_text("Отменено."))
+
+
+def _demo_command_text(text: str) -> str:
+    from app.infra.demo_pass import is_demo_user
+
+    if not is_demo_user():
+        return text
+    from app.bot.screens.demo_fixtures import with_demo_banner
+
+    return with_demo_banner(text)
 
 
 async def cmd_unknown(message: Message) -> None:
     """Отвечает на команду, для которой нет отдельного хендлера."""
-    await message.answer("Команды убраны. Пользуйтесь кнопками внизу или /help.")
+    await message.answer(
+        _demo_command_text("Команды убраны. Пользуйтесь кнопками внизу или /help.")
+    )
 
 
 class _CommandLeavesWizard(BaseMiddleware):

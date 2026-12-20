@@ -47,6 +47,7 @@ READ_CALLBACKS = frozenset(
         "mem:file:cancel",
         "mem:remember:cancel",
         "topic:list",
+        "demo:full",
     }
 )
 
@@ -141,3 +142,19 @@ def write_denial_text(data: str) -> str:
 
 def memory_denial_text() -> str:
     return write_denial_text("mem:remember")
+
+
+# Метки Prometheus только из этого набора: неизвестный callback → "other".
+BLOCKED_METRIC_LABELS = frozenset(
+    {prefix.rstrip(":") for prefix, _effect in _WRITE_EFFECTS}
+    | {"other", "media", "memory"}
+)
+
+
+def blocked_metric_label(data: str) -> str:
+    """Совпавший write-префикс или ``other``. Сырой callback в метрику не идёт."""
+    payload = data or ""
+    for prefix, _effect in _WRITE_EFFECTS:
+        if payload == prefix or payload.startswith(prefix):
+            return prefix.rstrip(":")
+    return "other"

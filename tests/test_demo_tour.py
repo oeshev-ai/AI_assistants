@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -35,7 +34,8 @@ async def redis_client() -> Any:
 def demo_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DEMO_PASS_ENABLED", "1")
     monkeypatch.setenv("DEMO_PASS_TTL_SECONDS", "1800")
-    monkeypatch.setenv("DEMO_PASS_MESSAGES", "20")
+    monkeypatch.setenv("DEMO_PASS_MESSAGES", "0")
+    monkeypatch.setenv("DEMO_TOUR_LLM_MESSAGES", "3")
     monkeypatch.setenv("DEMO_PASS_COOLDOWN_SECONDS", "86400")
     monkeypatch.setenv("DEMO_PASS_MAX_ISSUES_PER_HOUR", "50")
     monkeypatch.setenv("DEMO_USER_DAILY_BUDGET_USD", "0.20")
@@ -68,11 +68,33 @@ class _StreamMessage(_Message):
         return self.status
 
 
+class _Boom:
+    def __getattr__(self, name: str) -> object:
+        raise AssertionError(f"unexpected call: {name}")
+
+
 def test_demo_pass_messages_accepts_zero(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DEMO_PASS_MESSAGES", "0")
     reset_settings_cache()
     assert get_settings().demo_pass_messages == 0
     assert get_settings().demo_llm_messages == 0
+
+
+def test_empty_env_quota_is_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DEMO_PASS_MESSAGES", raising=False)
+    monkeypatch.delenv("DEMO_TOUR_LLM_MESSAGES", raising=False)
+    reset_settings_cache()
+    assert get_settings().demo_pass_messages == 0
+    assert get_settings().demo_llm_messages == 0
+
+
+def test_pass_messages_fallback_capped_at_three(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEMO_PASS_MESSAGES", "20")
+    monkeypatch.delenv("DEMO_TOUR_LLM_MESSAGES", raising=False)
+    reset_settings_cache()
+    assert get_settings().demo_llm_messages == 3
 
 
 @pytest.mark.asyncio
@@ -124,10 +146,10 @@ async def test_fixture_stream_makes_zero_provider_calls(
         with respx.mock(assert_all_called=False) as router:
             await R._process_user_message_locked(
                 message,  # type: ignore[arg-type]
-                SimpleNamespace(),  # type: ignore[arg-type]
-                SimpleNamespace(),  # type: ignore[arg-type]
-                SimpleNamespace(),  # type: ignore[arg-type]
-                SimpleNamespace(),  # type: ignore[arg-type]
+                _Boom(),  # type: ignore[arg-type]
+                _Boom(),  # type: ignore[arg-type]
+                _Boom(),  # type: ignore[arg-type]
+                _Boom(),  # type: ignore[arg-type]
                 user_text="что ты умеешь?",
             )
             assert router.calls.call_count == 0
@@ -160,10 +182,10 @@ async def test_tour_quota_two_then_third_denied(
     try:
         await R._process_user_message_locked(
             message,  # type: ignore[arg-type]
-            SimpleNamespace(),  # type: ignore[arg-type]
-            SimpleNamespace(),  # type: ignore[arg-type]
-            SimpleNamespace(),  # type: ignore[arg-type]
-            SimpleNamespace(),  # type: ignore[arg-type]
+            _Boom(),  # type: ignore[arg-type]
+            _Boom(),  # type: ignore[arg-type]
+            _Boom(),  # type: ignore[arg-type]
+            _Boom(),  # type: ignore[arg-type]
             user_text="третий",
         )
     finally:
@@ -231,3 +253,80 @@ async def test_allowlist_write_still_reaches_handler(demo_env: None) -> None:
     query = _tg_callback(1, "asst:use:helper")
     assert await middleware(_handler, query, {"is_demo": False}) == "ok"
     assert seen == ["ok"]
+
+
+@pytest.mark.asyncio
+async def test_sandbox_uses_user_id_when_chat_differs(
+    redis_client: Any, demo_env: None
+) -> None:
+    from app.infra.demo_pass import demo_actor_id, set_demo_actor
+
+    store = DemoPassStore()
+    store.attach_redis(redis_client)
+    assert await store.issue(10) == "ok"
+    token = set_demo_actor(10)
+    try:
+        sandbox_uid = demo_actor_id(chat_id=99, user_id=10)
+        topics = await demo_sandbox.list_topics(sandbox_uid)
+        assert len(topics) == 3
+        assert await redis_client.exists("demo:sandbox:10:topics")
+        assert not await redis_client.exists("demo:sandbox:99:topics")
+        chat_only = demo_actor_id(chat_id=99)
+        assert chat_only == 10
+    finally:
+        from app.infra.demo_pass import reset_demo_actor
+
+        reset_demo_actor(token)
+
+
+@pytest.mark.asyncio
+async def test_navigation_does_not_consume_quota(
+    redis_client: Any, demo_env: None
+) -> None:
+    store = DemoPassStore()
+    store.attach_redis(redis_client)
+    assert await store.issue(30) == "ok"
+    middleware = DemoLimitMiddleware()
+    seen: list[str] = []
+
+    async def _handler(event: object, data: dict[str, Any]) -> str:
+        seen.append("ok")
+        return "ok"
+
+    query = _tg_callback(30, "settings:open")
+    assert await middleware(_handler, query, {"is_demo": True}) == "ok"
+    state = await store.state(30)
+    assert state is not None
+    assert state.messages_left == 3
+    assert seen == ["ok"]
+
+
+def test_demo_banner_and_full_version_screen() -> None:
+    from app.bot.screens.demo_fixtures import (
+        DEMO_BANNER,
+        contact_markup,
+        full_version_text,
+        with_demo_banner,
+    )
+
+    text = with_demo_banner("экран")
+    assert text.startswith(DEMO_BANNER)
+    assert "Полная версия" in full_version_text()
+    callbacks = [
+        button.callback_data
+        for row in contact_markup().inline_keyboard
+        for button in row
+        if button.callback_data
+    ]
+    urls = [
+        button.url
+        for row in contact_markup().inline_keyboard
+        for button in row
+        if button.url
+    ]
+    assert "demo:full" in callbacks
+    assert "https://t.me/OEShevchenko" in urls
+    from app.bot.screens.demo_fixtures import media_showcase_photo
+
+    photo = media_showcase_photo()
+    assert photo is not None

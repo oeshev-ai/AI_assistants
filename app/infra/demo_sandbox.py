@@ -70,7 +70,13 @@ class DemoSandbox:
     def _client(self) -> Any | None:
         return self._redis
 
-    def _ttl(self) -> int:
+    async def _ttl(self, user_id: int) -> int:
+        """Остаток жизни pass. Полный TTL заново не выдаём."""
+        from app.infra.demo_pass import demo_pass_store
+
+        state = await demo_pass_store.state(user_id)
+        if state is not None and state.expires_in > 0:
+            return state.expires_in
         return max(1, get_settings().demo_pass_ttl_seconds)
 
     async def seed(self, user_id: int) -> None:
@@ -79,7 +85,7 @@ class DemoSandbox:
         if redis is None:
             logger.error("demo_sandbox_seed_no_redis")
             return
-        ttl = self._ttl()
+        ttl = await self._ttl(user_id)
         try:
             pipe = redis.pipeline(transaction=True)
             pipe.set(_topics_key(user_id), json.dumps(list(SANDBOX_TOPICS)), ex=ttl)
@@ -151,7 +157,7 @@ class DemoSandbox:
         if redis is None:
             return
         try:
-            await redis.set(_active_key(user_id), topic_id, ex=self._ttl())
+            await redis.set(_active_key(user_id), topic_id, ex=await self._ttl(user_id))
         except Exception:
             logger.exception("demo_sandbox_set_active_failed")
 
@@ -167,7 +173,7 @@ class DemoSandbox:
             await redis.set(
                 _history_key(user_id, topic_id),
                 json.dumps(rows[-20:]),
-                ex=self._ttl(),
+                ex=await self._ttl(user_id),
             )
         except Exception:
             logger.exception("demo_sandbox_append_failed")

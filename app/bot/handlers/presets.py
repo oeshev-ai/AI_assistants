@@ -180,6 +180,12 @@ async def on_preset_view(
         return
     await query.answer()
     text, markup = screens._preset_preview_parts(preset, assistant)
+    from app.infra.demo_pass import is_demo_user
+
+    if is_demo_user():
+        from app.bot.screens.demo_fixtures import fixture_dialog
+
+        text = f"{text}\n\n{fixture_dialog(preset)}"
     await R._edit_inline(message, text, markup)
     await state.update_data(
         {
