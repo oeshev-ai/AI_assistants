@@ -1804,7 +1804,7 @@ async def _process_user_message_locked(
         if is_demo_user():
             from app.bot.screens.demo_pass import demo_refusal_text, demo_request_markup
             from app.infra.demo_pass import demo_pass_store
-            from app.infra.metrics import note_demo_pass_denied, note_demo_turn
+            from app.infra.metrics import note_demo_pass_denied
 
             demo_left = await demo_pass_store.consume(user_id)
             if demo_left is None:
@@ -1823,7 +1823,6 @@ async def _process_user_message_locked(
                     reply_markup=demo_request_markup(offer_button=not cooldown),
                 )
                 return
-            note_demo_turn()
         try:
             await cost_tracker.check_budget(
                 user_id,
@@ -1832,8 +1831,16 @@ async def _process_user_message_locked(
                 ),
             )
         except BudgetExceededError as exc:
+            if demo_left is not None:
+                from app.infra.demo_pass import demo_pass_store
+
+                await demo_pass_store.restore(user_id)
             await message.answer(exc.message)
             return
+        if demo_left is not None:
+            from app.infra.metrics import note_demo_turn
+
+            note_demo_turn()
         try:
             profile = await _active_profile(chat_id, assistant_storage)
             topic_id = await _active_topic(chat_id, profile.id, topic_storage)

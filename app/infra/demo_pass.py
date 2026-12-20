@@ -71,6 +71,14 @@ end
 return redis.call('HINCRBY', KEYS[1], 'messages_left', -1)
 """
 
+# Возврат квоты, если после consume бюджет отказал и хода не было.
+_RESTORE_LUA = """
+if redis.call('EXISTS', KEYS[1]) == 0 then
+  return nil
+end
+return redis.call('HINCRBY', KEYS[1], 'messages_left', 1)
+"""
+
 
 @dataclass(frozen=True, slots=True)
 class PassState:
@@ -210,6 +218,23 @@ class DemoPassStore:
             raw = await redis.eval(_CONSUME_LUA, 1, _pass_key(user_id))
         except Exception:
             logger.exception("demo_pass_consume_failed")
+            return None
+        if raw is None:
+            return None
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return None
+
+    async def restore(self, user_id: int) -> int | None:
+        """Возвращает одно сообщение, если ключ pass ещё жив."""
+        redis = self._client()
+        if redis is None:
+            return None
+        try:
+            raw = await redis.eval(_RESTORE_LUA, 1, _pass_key(user_id))
+        except Exception:
+            logger.exception("demo_pass_restore_failed")
             return None
         if raw is None:
             return None

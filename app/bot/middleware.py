@@ -9,12 +9,13 @@ import structlog
 from aiogram import BaseMiddleware
 from aiogram.types import CallbackQuery, Message, TelegramObject
 
-from app.bot.constants import _MENU_ASSISTANTS, _MENU_TOPICS
 from app.bot.screens.demo_pass import (
     DEMO_MEDIA_DENIED,
     DEMO_MEMORY_DENIED,
     DEMO_PERSONA_DENIED,
     DEMO_TOPIC_DENIED,
+    MENU_ASSISTANTS,
+    MENU_TOPICS,
     demo_refusal_text,
     demo_request_markup,
 )
@@ -177,6 +178,8 @@ class AllowlistMiddleware(BaseMiddleware):
                     remaining = state.messages_left
                     if state.messages_left <= 0:
                         reason = "exhausted"
+                elif cooldown:
+                    reason = "expired"
             elif cooldown:
                 reason = "expired"
         note_demo_pass_denied(reason)
@@ -240,13 +243,13 @@ class DemoLimitMiddleware(BaseMiddleware):
                     logger.exception("demo_media_deny_failed")
                 return None
             text = (event.text or "").strip()
-            if text.startswith((f"{_MENU_ASSISTANTS} [", f"{_MENU_ASSISTANTS} (")):
+            if text.startswith((f"{MENU_ASSISTANTS} [", f"{MENU_ASSISTANTS} (")):
                 try:
                     await event.answer(DEMO_PERSONA_DENIED)
                 except Exception:
                     logger.exception("demo_persona_deny_failed")
                 return None
-            if text.startswith((f"{_MENU_TOPICS} [", f"{_MENU_TOPICS} (")):
+            if text.startswith((f"{MENU_TOPICS} [", f"{MENU_TOPICS} (")):
                 try:
                     await event.answer(DEMO_TOPIC_DENIED)
                 except Exception:

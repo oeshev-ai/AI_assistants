@@ -4,9 +4,18 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from app.bot.constants import InlineKeyboardButton, InlineKeyboardMarkup
+from app.bot.constants import (
+    _MENU_ASSISTANTS,
+    _MENU_TOPICS,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+)
 from app.infra.demo_pass import DEMO_REQUEST_CALLBACK, PassState
 from app.infra.settings import get_settings
+
+# Публичные подписи нижнего меню: middleware и тесты не тянут приватные константы.
+MENU_ASSISTANTS = _MENU_ASSISTANTS
+MENU_TOPICS = _MENU_TOPICS
 
 AUTHOR_CONTACT = "@OEShevchenko"
 DEMO_MEDIA_DENIED = "В демо медиа не обрабатываются. Можно продолжить текстом."

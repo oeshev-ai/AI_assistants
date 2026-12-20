@@ -671,6 +671,111 @@ async def test_exhausted_pass_skips_budget_reserve(
     assert "закончились" in message.answers[0][0]
 
 
+@pytest.mark.asyncio
+async def test_budget_refusal_restores_demo_quota(
+    redis_client: Any, demo_env: None
+) -> None:
+    from types import SimpleNamespace
+
+    from app.bot import runtime as R
+    from app.infra.cost_tracker import cost_tracker
+
+    store = DemoPassStore()
+    store.attach_redis(redis_client)
+    demo_pass_store.attach_redis(redis_client)
+    cost_tracker.attach_redis(redis_client)
+    assert await store.issue(42) == "ok"
+    day = cost_tracker._day_key()
+    await redis_client.set(f"demo:budget:42:{day}", "0.20")
+
+    message = _Message(42, "вопрос")
+    token = set_demo_mode(True)
+    set_billing_user(42)
+    try:
+        await R._process_user_message_locked(
+            message,  # type: ignore[arg-type]
+            SimpleNamespace(),  # type: ignore[arg-type]
+            SimpleNamespace(),  # type: ignore[arg-type]
+            SimpleNamespace(),  # type: ignore[arg-type]
+            SimpleNamespace(),  # type: ignore[arg-type]
+            user_text="вопрос",
+        )
+    finally:
+        reset_demo_mode(token)
+        set_billing_user(None)
+        cost_tracker.attach_redis(None)
+
+    state = await store.state(42)
+    assert state is not None
+    assert state.messages_left == 20
+    assert message.answers
+    assert "Демо-лимит" in message.answers[0][0]
+
+
+@pytest.mark.asyncio
+async def test_deny_expired_when_pass_dies_after_exists(
+    redis_client: Any, demo_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = DemoPassStore()
+    store.attach_redis(redis_client)
+    demo_pass_store.attach_redis(redis_client)
+    assert await store.issue(43) == "ok"
+    await redis_client.delete("demo:pass:43")
+
+    async def _still_has(_user_id: int) -> bool:
+        return True
+
+    monkeypatch.setattr(demo_pass_store, "has_pass", _still_has)
+    denied_before = _counter(DEMO_PASS_DENIED, reason="expired")
+    middleware = AllowlistMiddleware(frozenset({1}))
+    seen: list[str] = []
+
+    async def _handler(event: object, data: dict[str, Any]) -> str:
+        seen.append("ok")
+        return "ok"
+
+    message = _tg_message(43)
+    assert (
+        await middleware(_handler, message, {"event_from_user": message.from_user})
+        is None
+    )
+    assert seen == []
+    assert message.answers
+    assert "истёк" in message.answers[0][0]
+    assert _counter(DEMO_PASS_DENIED, reason="expired") == denied_before + 1
+
+
+@pytest.mark.asyncio
+async def test_reply_menu_labels_are_denied_for_demo(demo_env: None) -> None:
+    from app.bot import models as M
+    from app.bot.screens.demo_pass import (
+        DEMO_PERSONA_DENIED,
+        DEMO_TOPIC_DENIED,
+        MENU_ASSISTANTS,
+        MENU_TOPICS,
+    )
+
+    markup = M._reply_menu("Помощник", "Общая")
+    labels = [button.text for row in markup.keyboard for button in row]
+    assert any(text.startswith(f"{MENU_ASSISTANTS} [") for text in labels)
+    assert any(text.startswith(f"{MENU_TOPICS} [") for text in labels)
+
+    middleware = DemoLimitMiddleware()
+    seen: list[str] = []
+
+    async def _handler(event: object, data: dict[str, Any]) -> str:
+        seen.append("ok")
+        return "ok"
+
+    persona = _tg_message(5, labels[0])
+    assert await middleware(_handler, persona, {"is_demo": True}) is None
+    assert persona.answers[0][0] == DEMO_PERSONA_DENIED
+    topics = _tg_message(5, labels[1])
+    assert await middleware(_handler, topics, {"is_demo": True}) is None
+    assert topics.answers[0][0] == DEMO_TOPIC_DENIED
+    assert seen == []
+
+
 def _markup_callbacks(markup: Any) -> list[str]:
     found: list[str] = []
     rows = getattr(markup, "inline_keyboard", None) or []
