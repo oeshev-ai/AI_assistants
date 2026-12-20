@@ -41,6 +41,7 @@ Thumbs.db
 *.jpg
 *.jpeg
 *.webp
+!docs/screenshots/sample_artist.jpg
 prompt.md
 
 # Redis RDB backups

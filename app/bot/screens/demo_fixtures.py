@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import base64
+from pathlib import Path
 
 from app.bot.constants import (
-    BufferedInputFile,
+    FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
 )
@@ -122,23 +122,26 @@ def full_version_text() -> str:
     )
 
 
-def contact_markup() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
+def contact_markup(*, offer_full: bool = True) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    if offer_full:
+        rows.append(
             [
                 InlineKeyboardButton(
                     text="Полная версия",
                     callback_data="demo:full",
                 )
-            ],
-            [
-                InlineKeyboardButton(
-                    text="Написать автору",
-                    url="https://t.me/OEShevchenko",
-                )
-            ],
+            ]
+        )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="Написать автору",
+                url="https://t.me/OEShevchenko",
+            )
         ]
     )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def tour_entry_markup(*, offer_demo: bool) -> InlineKeyboardMarkup:
@@ -156,18 +159,15 @@ def tour_entry_markup(*, offer_demo: bool) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-# 64×64 PNG, сильно меньше лимита витрины 200 КБ. Файл *.png в git не кладём.
-_DEMO_TOUR_PNG = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsItjJtMZ1Qi+"
-    "hcEKLNXzWgQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQELgtQSi"
-    "EPtYVDTgAAAABJRU5ErkJggg=="
+_SHOWCASE_JPEG = (
+    Path(__file__).resolve().parents[3] / "docs" / "screenshots" / "sample_artist.jpg"
 )
 
 
-def media_showcase_photo() -> BufferedInputFile | None:
-    if len(_DEMO_TOUR_PNG) > 200_000:
+def media_showcase_photo() -> FSInputFile | None:
+    if not _SHOWCASE_JPEG.is_file() or _SHOWCASE_JPEG.stat().st_size > 200_000:
         return None
-    return BufferedInputFile(_DEMO_TOUR_PNG, filename="demo_tour.png")
+    return FSInputFile(_SHOWCASE_JPEG, filename="sample_artist.jpg")
 
 
 def preset_by_id(preset_id: str) -> AssistantPreset | None:

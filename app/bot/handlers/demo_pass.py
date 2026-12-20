@@ -49,7 +49,7 @@ async def on_demo_full(query: CallbackQuery) -> None:
 
     if is_demo_user():
         text = with_demo_banner(text)
-    await query.message.answer(text, reply_markup=contact_markup())
+    await query.message.answer(text, reply_markup=contact_markup(offer_full=False))
 
 
 async def on_demo_pass_request(query: CallbackQuery) -> None:

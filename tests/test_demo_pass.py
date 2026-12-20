@@ -181,7 +181,7 @@ async def test_issue_cooldown_and_global_cap(
 
 
 @pytest.mark.asyncio
-async def test_concurrent_consume_exactly_twenty(
+async def test_concurrent_consume_exactly_quota(
     redis_client: Any, demo_env: None
 ) -> None:
     store = DemoPassStore()
@@ -790,6 +790,11 @@ async def _screen_factory_callbacks() -> set[str]:
     from datetime import UTC, datetime
 
     from app.bot.screens.assistants import _assistants_keyboard
+    from app.bot.screens.demo_fixtures import (
+        contact_markup,
+        demo_assistants_markup,
+        tour_entry_markup,
+    )
     from app.bot.screens.demo_pass import demo_request_markup
     from app.bot.screens.draft import _draft_models_keyboard, _icons_keyboard
     from app.bot.screens.memory import (
@@ -894,15 +899,9 @@ async def _screen_factory_callbacks() -> set[str]:
             _icons_keyboard("asst:new_icon", "🙂", done="asst:new_icon_back"),
             demo_request_markup(offer_button=True),
             _preset_preview_parts(ASSISTANT_PRESETS[0], client)[1],
-            __import__(
-                "app.bot.screens.demo_fixtures", fromlist=["demo_assistants_markup"]
-            ).demo_assistants_markup("helper")[1],
-            __import__(
-                "app.bot.screens.demo_fixtures", fromlist=["contact_markup"]
-            ).contact_markup(),
-            __import__(
-                "app.bot.screens.demo_fixtures", fromlist=["tour_entry_markup"]
-            ).tour_entry_markup(offer_demo=True),
+            demo_assistants_markup("helper")[1],
+            contact_markup(),
+            tour_entry_markup(offer_demo=True),
         ]
         for markup in markups:
             if markup is not None:
@@ -941,15 +940,21 @@ async def test_screen_factory_callbacks_are_classified(demo_env: None) -> None:
     assert "demo:full" in callbacks
     assert classify_reply("Персоны [Помощник]") == "read"
     assert classify_reply("Темы [Общая]") == "read"
-    from app.bot.demo_policy import MENU_ASSISTANTS, MENU_TOPICS, blocked_metric_label
+    from app.bot.demo_policy import (
+        BLOCKED_METRIC_LABELS,
+        MENU_ASSISTANTS,
+        MENU_TOPICS,
+        blocked_metric_label,
+    )
+    from app.bot.models import _reply_menu
 
     assert classify_reply(f"{MENU_ASSISTANTS} [Помощник]") == "read"
     assert classify_reply(f"{MENU_TOPICS} (Общая)") == "read"
     assert blocked_metric_label("brand:new:action") == "other"
     assert blocked_metric_label("asst:use:helper") == "asst:use"
-    markup = __import__("app.bot.models", fromlist=["_reply_menu"])._reply_menu(
-        "Помощник", "Общая"
-    )
+    assert blocked_metric_label("brand:new:action") in BLOCKED_METRIC_LABELS
+    assert blocked_metric_label("asst:use:helper") in BLOCKED_METRIC_LABELS
+    markup = _reply_menu("Помощник", "Общая")
     labels = [button.text for row in markup.keyboard for button in row]
     assert classify_reply(labels[0]) == "read"
     assert classify_reply(labels[1]) == "read"

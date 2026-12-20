@@ -326,7 +326,69 @@ def test_demo_banner_and_full_version_screen() -> None:
     ]
     assert "demo:full" in callbacks
     assert "https://t.me/OEShevchenko" in urls
+    full_screen = contact_markup(offer_full=False)
+    full_callbacks = [
+        button.callback_data
+        for row in full_screen.inline_keyboard
+        for button in row
+        if button.callback_data
+    ]
+    full_urls = [
+        button.url
+        for row in full_screen.inline_keyboard
+        for button in row
+        if button.url
+    ]
+    assert "demo:full" not in full_callbacks
+    assert "https://t.me/OEShevchenko" in full_urls
     from app.bot.screens.demo_fixtures import media_showcase_photo
 
     photo = media_showcase_photo()
     assert photo is not None
+    assert photo.filename == "sample_artist.jpg"
+
+
+@pytest.mark.asyncio
+async def test_upsert_screen_injects_demo_banner() -> None:
+    from aiogram.fsm.context import FSMContext
+    from aiogram.fsm.storage.base import StorageKey
+    from aiogram.fsm.storage.memory import MemoryStorage
+    from aiogram.types import InlineKeyboardMarkup
+
+    from app.bot import runtime as R
+    from app.bot.screens.demo_fixtures import DEMO_BANNER
+
+    class _Sent:
+        message_id = 11
+
+    class _ScreenMessage:
+        def __init__(self) -> None:
+            self.bot = None
+            self.chat = type("Chat", (), {"id": 1})()
+            self.answers: list[str] = []
+
+        async def answer(
+            self, text: str, reply_markup: object = None, **_kwargs: object
+        ) -> _Sent:
+            self.answers.append(text)
+            return _Sent()
+
+    state = FSMContext(
+        storage=MemoryStorage(),
+        key=StorageKey(bot_id=1, chat_id=1, user_id=1),
+    )
+    message = _ScreenMessage()
+    token = set_demo_mode(True)
+    try:
+        await R._upsert_screen(
+            message,  # type: ignore[arg-type]
+            state,
+            "screen_assistants",
+            "тело экрана",
+            InlineKeyboardMarkup(inline_keyboard=[]),
+        )
+    finally:
+        reset_demo_mode(token)
+    assert message.answers
+    assert message.answers[0].startswith(DEMO_BANNER)
+    assert "тело экрана" in message.answers[0]
