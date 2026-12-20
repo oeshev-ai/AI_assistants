@@ -83,6 +83,3 @@ Callback запроса — `demo_pass:request`. Id пользователя б�
 
 Логи: `demo_pass_issued`, `demo_pass_denied`, `demo_lead_notify_failed`.
 
-## MAX и VK
-
-Ядро (`app/infra/demo_pass.py`, гейты, бюджет) общее. Отличается только кнопка: в MAX — payload строкой, в VK — JSON `{"cmd":"demo_pass_request"}` с лимитом 255 символов. Порт — отдельными PR после зелёных тестов Telegram.

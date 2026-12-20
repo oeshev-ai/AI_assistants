@@ -74,7 +74,7 @@ CI на push и pull request в `main`: сверка lock с `.in`, ruff, format
 
 ### Чеклист Deploy over SSH
 
-VPS: пользователь `deploy`, каталог `/home/deploy/AI_assistans` (не `/opt/vpd06`).
+VPS: пользователь `deploy`, каталог `/home/deploy/AI_assistans`.
 
 1. На `main` есть актуальный `docker-compose.yml` с `image: ${APP_IMAGE:-…}` (не только `build: .`). На сервере: `git pull` до этого коммита.
 2. В `/home/deploy/AI_assistans/.env`:
@@ -97,5 +97,5 @@ VPS: пользователь `deploy`, каталог `/home/deploy/AI_assistan
 
 ## Чего нет в git
 
-`.env` не коммитится. Каталог `app/docs/` тоже в `.gitignore`: локальные контракты Polza, заметки по приватности и короткий runbook остаются на машине, в клон репозитория не попадают. Поведение, от которого зависит запуск, описано здесь и в комментариях `.env.example`.
+`.env` не коммитится. Поведение, от которого зависит запуск, описано здесь и в комментариях `.env.example`.
 
