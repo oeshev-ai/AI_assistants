@@ -7,7 +7,7 @@
 ![aiogram](https://img.shields.io/badge/aiogram-3.x-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**Демо:** ⟨@ваш_бот⟩ · **Скриншоты:** [docs/screenshots](docs/screenshots) · **Версии для других площадок:** [MAX](https://github.com/oeshev-ai/AI_assistants_MAX) · [VK](https://github.com/oeshev-ai/AI_assistants_VK)
+**Демо:** [@assistenti_ai_bot](https://t.me/assistenti_ai_bot) · **Скриншоты:** [docs/screenshots](docs/screenshots) · **Версии для других площадок:** [MAX](https://github.com/oeshev-ai/AI_assistants_MAX) · [VK](https://github.com/oeshev-ai/AI_assistants_VK)
 
 ![демо](docs/screenshots/demo.gif)    ![память](docs/screenshots/memory.gif)
 

@@ -27,6 +27,10 @@ def test_welcome_and_help_are_different_texts() -> None:
     assert "одновременно до 3" in help_body
     assert "напишите „продолжи“" in help_body
     assert "Команды учить не надо" in help_body
+    assert "/menu" not in help_body
+    assert "/menu" not in welcome
+    assert "Внизу остаются кнопки «Персоны» и «Темы»" in help_body
+    assert "в чате само не остаётся" not in help_body
     assert "DOCX" in help_body
     assert "🧠 Память" not in help_body
     assert "🔎 Поиск" not in help_body
