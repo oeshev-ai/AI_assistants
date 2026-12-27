@@ -51,3 +51,4 @@ artifacts/
 
 # Внутренние ТЗ и контракты, не для репозитория
 app/docs/
+.assistant_core_deploy_key
