@@ -564,6 +564,9 @@ async def main() -> None:
     """Запускает long polling. Токен бота читается из TELEGRAM_BOT_TOKEN."""
     load_project_dotenv()
     configure_logging()
+    from app.infra.settings import bind_core
+
+    bind_core()
     require_valid_settings()
     require_redis_password()
     from app.infra.demo_pass import require_demo_pass_configured
