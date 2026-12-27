@@ -3,7 +3,10 @@
 # работали без реестра.
 x-app: &app
   image: ${APP_IMAGE:-ai-assistans:local}
-  build: .
+  build:
+    context: .
+    secrets:
+      - assistant_core_deploy_key
 
 services:
   redis:
@@ -164,6 +167,14 @@ services:
     mem_limit: 1024m
     memswap_limit: 1024m
     command: ["arq", "worker.WorkerSettings"]
+    # Sentinel в Redis. Healthcheck идёт через entrypoint, иначе MEMORY_DB_URL
+    # не собирается и compose помечает worker unhealthy.
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/app/scripts/docker-entrypoint.sh", "arq", "worker.WorkerSettings", "--check"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     profiles: ["arq"]
     depends_on:
       redis:
@@ -236,3 +247,7 @@ volumes:
   redis_data:
   redis_queue_data:
   pg_data:
+
+secrets:
+  assistant_core_deploy_key:
+    file: ${ASSISTANT_CORE_DEPLOY_KEY_FILE:-.assistant_core_deploy_key}
