@@ -167,6 +167,14 @@ services:
     mem_limit: 1024m
     memswap_limit: 1024m
     command: ["arq", "worker.WorkerSettings"]
+    # Sentinel в Redis. Healthcheck идёт через entrypoint, иначе MEMORY_DB_URL
+    # не собирается и compose помечает worker unhealthy.
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/app/scripts/docker-entrypoint.sh", "arq", "worker.WorkerSettings", "--check"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     profiles: ["arq"]
     depends_on:
       redis:
