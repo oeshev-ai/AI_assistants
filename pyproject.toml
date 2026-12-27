@@ -79,10 +79,9 @@ forbidden_modules = [
 ignored_imports = [
     "app.llm.image_ops -> app.bot.image_retry",
     "app.llm.vision -> aiogram",
-    "app.llm.vision -> aiogram.types",
     "app.media.media_tools -> app.bot.models",
     "app.media.media_tools -> app.bot.image_retry",
     "app.media.media_tools -> app.bot.video_retry",
-    "app.memory.save_offer -> aiogram.types",
+    "app.memory.save_offer -> aiogram",
 ]
 
