@@ -22,7 +22,6 @@ from assistant_core.config.core_settings import (
     _int_between,
     _non_negative_int,
     _optional_float,
-    _optional_int,
     _positive_int,
     _strict_flag,
     _stripped,
@@ -146,14 +145,6 @@ class Settings(CoreSettings):
     @property
     def demo_persona_id(self) -> str:
         return _stripped("DEMO_PERSONA_ID", "helper") or "helper"
-
-    @property
-    def metrics_port(self) -> int:
-        return _optional_int("METRICS_PORT", 8083)
-
-    @property
-    def health_port(self) -> int:
-        return _optional_int("HEALTH_PORT", 8082)
 
     @property
     def memory_file_max_mb(self) -> int:
