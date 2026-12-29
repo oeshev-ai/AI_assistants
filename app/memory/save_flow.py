@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import tempfile
 from collections.abc import Awaitable, Callable
@@ -142,7 +143,7 @@ async def accept_save(
         note_memory_ingest("rejected")
         return failure_text("type")
     if offer.kind == "scan":
-        refusal = _scan_refusal(offer.data)
+        refusal = await asyncio.to_thread(_scan_refusal, offer.data)
         if refusal is not None:
             note_memory_ingest("rejected")
             from app.infra.metrics import note_memory_vision
@@ -213,7 +214,7 @@ async def _store_offer(
         logger.warning("memory_save_s3_failed", error=type(exc).__name__)
         note_memory_ingest("failed")
         return failure_text("s3")
-    pages = _vision_pages(offer)
+    pages = await asyncio.to_thread(_vision_pages, offer)
     try:
         await _probe_budget(assistant, user_id, size, pages=pages)
     except BudgetExceededError:

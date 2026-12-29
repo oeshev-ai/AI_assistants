@@ -229,6 +229,8 @@ async def _run(
     written = 0
     new_adds = 0
     ops_returned = 0
+    ops_returned_raw = 0
+    ops_rejected_reason: str | None = None
     ops_skipped_duplicate = 0
     capped = False
     try:
@@ -236,7 +238,15 @@ async def _run(
             if new_adds >= settings.memory_file_facts_limit:
                 capped = True
                 break
-            adds, made, hit, returned, skipped_dup = await _one_window(
+            (
+                adds,
+                made,
+                hit,
+                returned,
+                skipped_dup,
+                raw_count,
+                reason,
+            ) = await _one_window(
                 facts=facts,
                 embedder=vectors,
                 complete=ask,
@@ -248,6 +258,9 @@ async def _run(
             written += made
             new_adds += adds
             ops_returned += returned
+            ops_returned_raw += raw_count
+            if reason:
+                ops_rejected_reason = reason
             ops_skipped_duplicate += skipped_dup
             if hit:
                 capped = True
@@ -266,6 +279,8 @@ async def _run(
             "memory_file_facts_run",
             file_id=file_id,
             ops_returned=ops_returned,
+            ops_returned_raw=ops_returned_raw,
+            ops_rejected_reason=ops_rejected_reason,
             ops_skipped_duplicate=ops_skipped_duplicate,
             ops_written=written,
             known_facts_before=known_facts_before,
@@ -279,6 +294,8 @@ async def _run(
         file_id=file_id,
         added=written,
         ops_returned=ops_returned,
+        ops_returned_raw=ops_returned_raw,
+        ops_rejected_reason=ops_rejected_reason,
         ops_skipped_duplicate=ops_skipped_duplicate,
         ops_written=written,
         known_facts_before=known_facts_before,
@@ -295,14 +312,14 @@ async def _one_window(
     file_id: str,
     window: str,
     room: int,
-) -> tuple[int, int, bool, int, int]:
+) -> tuple[int, int, bool, int, int, int, str | None]:
     """Новые add, все записи, обрезка лимитом, ops модели и дубликаты."""
     settings = get_settings()
     await _reserve_window(user_id, len(window))
     query = await embedder.embed([window], user_id=user_id)
     if len(query) != 1:
         note_memory_file_facts("invalid")
-        return 0, 0, False, 0, 0
+        return 0, 0, False, 0, 0, 0, None
     nearest = await facts.nearest(user_id, query[0], limit=10, min_cosine=0.0)
     active = [fact for fact, _score in nearest]
     raw = await complete(window, active)
@@ -313,15 +330,23 @@ async def _one_window(
     )
     if parsed.invalid:
         note_memory_file_facts("invalid")
-        return 0, 0, False, 0, 0
+        return (
+            0,
+            0,
+            False,
+            0,
+            0,
+            parsed.ops_returned_raw,
+            parsed.ops_rejected_reason,
+        )
     ops_returned = len(parsed.ops)
     if not parsed.ops:
         note_memory_file_facts("skipped")
-        return 0, 0, False, 0, 0
+        return 0, 0, False, 0, 0, parsed.ops_returned_raw, None
     fact_vectors = await embedder.embed([op.fact for op in parsed.ops], user_id=user_id)
     if len(fact_vectors) != len(parsed.ops):
         note_memory_file_facts("invalid")
-        return 0, 0, False, ops_returned, 0
+        return 0, 0, False, ops_returned, 0, parsed.ops_returned_raw, None
     adds = 0
     made = 0
     skipped_dup = 0
@@ -346,7 +371,7 @@ async def _one_window(
             made += 1
         elif outcome == "replaced":
             made += 1
-    return adds, made, capped, ops_returned, skipped_dup
+    return adds, made, capped, ops_returned, skipped_dup, parsed.ops_returned_raw, None
 
 
 async def _reserve_window(user_id: int, chars: int) -> None:
