@@ -63,6 +63,8 @@ class S3Config:
 
 
 _MISSING_CODES = frozenset({"404", "NoSuchKey", "NotFound"})
+_NO_CORS_CODES = frozenset({"NoSuchCORSConfiguration"})
+_UPLOAD_CORS_ID = "assist-tg-upload"
 # Нет конфигурации — не ошибка: правило можно создать с нуля.
 _NO_LIFECYCLE_CODES = frozenset(
     {"NoSuchLifecycleConfiguration", "NoSuchLifecycle", "404", "NotFound"}
@@ -144,9 +146,10 @@ def _cors_origin(public_base_url: str) -> str | None:
     return origin
 
 
-def upload_cors_rule(origin: str) -> dict[str, Any]:
+def upload_cors_rule(origin: str, rule_id: str = _UPLOAD_CORS_ID) -> dict[str, Any]:
     """Браузерный PUT в бакет с страницы загрузки."""
     return {
+        "ID": rule_id,
         "AllowedOrigins": [origin],
         "AllowedMethods": ["GET", "PUT", "HEAD"],
         "AllowedHeaders": ["*"],
@@ -155,17 +158,17 @@ def upload_cors_rule(origin: str) -> dict[str, Any]:
     }
 
 
-def cors_allows_put(rules: list[dict[str, Any]], origin: str) -> bool:
-    for rule in rules:
-        origins = rule.get("AllowedOrigins")
-        methods = rule.get("AllowedMethods")
-        if not isinstance(origins, list) or origin not in origins:
-            continue
-        if isinstance(methods, list) and "PUT" in {
-            str(item).upper() for item in methods
-        }:
-            return True
-    return False
+def _cors_rule_matches(rule: dict[str, Any], wanted: dict[str, Any]) -> bool:
+    def listed(item: dict[str, Any], key: str) -> list[str]:
+        value = item.get(key)
+        if not isinstance(value, list):
+            return []
+        return sorted(str(part) for part in value)
+
+    keys = ("AllowedOrigins", "AllowedMethods", "AllowedHeaders", "ExposeHeaders")
+    if any(listed(rule, key) != listed(wanted, key) for key in keys):
+        return False
+    return rule.get("MaxAgeSeconds") == wanted.get("MaxAgeSeconds")
 
 
 def _transcript_lifecycle_rule() -> dict[str, Any]:
@@ -236,6 +239,7 @@ class S3Storage:
         self.config = config
         self._client = _build_client(config)
         self._transcript_lifecycle_ready = False
+        self._upload_cors_id = _UPLOAD_CORS_ID
 
     async def create_presigned_put(self, *, object_key: str, content_type: str) -> str:
         def _sign() -> str:
@@ -339,18 +343,21 @@ class S3Storage:
             try:
                 payload = self._client.get_bucket_cors(Bucket=self.config.bucket)
             except _storage_error_types() as exc:
-                if _error_code(exc) not in {"NoSuchCORSConfiguration"}:
+                if _error_code(exc) not in _NO_CORS_CODES:
                     raise
                 payload = {}
             current = payload.get("CORSRules") if isinstance(payload, dict) else None
             if isinstance(current, list):
                 rules = [rule for rule in current if isinstance(rule, dict)]
-            if cors_allows_put(rules, origin):
+            rule_id = getattr(self, "_upload_cors_id", _UPLOAD_CORS_ID)
+            wanted = upload_cors_rule(origin, rule_id)
+            existing = [rule for rule in rules if str(rule.get("ID") or "") == rule_id]
+            if len(existing) == 1 and _cors_rule_matches(existing[0], wanted):
                 return
-            rules.append(upload_cors_rule(origin))
+            others = [rule for rule in rules if str(rule.get("ID") or "") != rule_id]
             self._client.put_bucket_cors(
                 Bucket=self.config.bucket,
-                CORSConfiguration={"CORSRules": rules},
+                CORSConfiguration={"CORSRules": [*others, wanted]},
             )
 
         try:
