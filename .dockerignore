@@ -26,3 +26,5 @@ app/docs/
 *.webp
 !docs/screenshots/sample_artist.jpg
 .assistant_core_deploy_key
+delivery
+dist
