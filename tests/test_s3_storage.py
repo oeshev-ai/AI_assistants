@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -328,3 +329,67 @@ async def test_download_file_over_limit_removes_partial(tmp_path: Path) -> None:
         await storage.download_file("uploads/a", destination, max_bytes=4)
     assert not destination.exists()
     assert client.body.closed
+
+
+class _Paginator:
+    def __init__(self, pages: list[dict[str, Any]], error: BaseException | None = None):
+        self._pages = pages
+        self._error = error
+        self.calls: list[dict[str, Any]] = []
+
+    def paginate(self, **kwargs: Any) -> list[dict[str, Any]]:
+        self.calls.append(kwargs)
+        if self._error is not None:
+            raise self._error
+        return self._pages
+
+
+class _ListClient:
+    def __init__(self, paginator: _Paginator) -> None:
+        self._paginator = paginator
+
+    def get_paginator(self, name: str) -> _Paginator:
+        assert name == "list_objects_v2"
+        return self._paginator
+
+
+@pytest.mark.asyncio
+async def test_list_prefix_returns_keys_and_modified() -> None:
+    modified = datetime(2026, 12, 28, 8, 0, tzinfo=UTC)
+    paginator = _Paginator(
+        [
+            {
+                "Contents": [
+                    {"Key": "memory/tg/1/a.md", "LastModified": modified},
+                    {"Key": "memory/tg/1/b.md", "LastModified": modified},
+                ]
+            },
+            {"Contents": [{"Key": "memory/tg/2/c.md", "LastModified": modified}]},
+        ]
+    )
+    storage = _storage(_ListClient(paginator))
+    listed = await storage.list_prefix("memory/tg/")
+    assert listed == [
+        ("memory/tg/1/a.md", modified),
+        ("memory/tg/1/b.md", modified),
+        ("memory/tg/2/c.md", modified),
+    ]
+    assert paginator.calls == [{"Bucket": "bucket", "Prefix": "memory/tg/"}]
+
+
+@pytest.mark.asyncio
+async def test_list_prefix_returns_none_on_s3_error() -> None:
+    paginator = _Paginator(
+        [],
+        error=_client_error("AccessDenied", status=403, operation="ListObjectsV2"),
+    )
+    storage = _storage(_ListClient(paginator))
+    assert await storage.list_prefix("memory/tg/") is None
+
+
+@pytest.mark.asyncio
+async def test_list_prefix_lets_programming_errors_through() -> None:
+    paginator = _Paginator([], error=RuntimeError("bug"))
+    storage = _storage(_ListClient(paginator))
+    with pytest.raises(RuntimeError):
+        await storage.list_prefix("memory/tg/")
