@@ -31,6 +31,7 @@ def _storage(client: Any) -> S3Storage:
         secret_access_key="secret",
     )
     storage._client = client
+    storage._upload_cors_id = "assist-tg-upload"
     return storage
 
 
@@ -475,22 +476,28 @@ async def test_copy_object_wraps_s3_error() -> None:
 
 
 class _CorsClient:
-    def __init__(self) -> None:
+    def __init__(self, rules: list[dict[str, Any]] | None = None) -> None:
+        self._rules = list(rules or [])
         self.put: dict[str, Any] | None = None
+        self._missing = rules is None
 
     def get_bucket_cors(self, **_kwargs: Any) -> dict[str, Any]:
         from botocore.exceptions import ClientError
 
-        raise ClientError(
-            {
-                "Error": {"Code": "NoSuchCORSConfiguration", "Message": "none"},
-                "ResponseMetadata": {"HTTPStatusCode": 404},
-            },
-            "GetBucketCors",
-        )
+        if self._missing and not self._rules:
+            raise ClientError(
+                {
+                    "Error": {"Code": "NoSuchCORSConfiguration", "Message": "none"},
+                    "ResponseMetadata": {"HTTPStatusCode": 404},
+                },
+                "GetBucketCors",
+            )
+        return {"CORSRules": self._rules}
 
     def put_bucket_cors(self, **kwargs: Any) -> None:
         self.put = kwargs
+        self._missing = False
+        self._rules = list(kwargs["CORSConfiguration"]["CORSRules"])
 
 
 @pytest.mark.asyncio
@@ -501,3 +508,33 @@ async def test_ensure_upload_cors_derives_origin_from_public_base_url() -> None:
     assert client.put is not None
     rules = client.put["CORSConfiguration"]["CORSRules"]
     assert rules == [upload_cors_rule("https://bot.example")]
+    client.put = None
+    storage._upload_cors_origin = None
+    await storage.ensure_upload_cors("https://bot.example")
+    assert client.put is None
+
+
+@pytest.mark.asyncio
+async def test_two_cors_ids_do_not_overwrite_each_other() -> None:
+    foreign = {
+        "AllowedOrigins": ["https://other.example"],
+        "AllowedMethods": ["GET"],
+        "AllowedHeaders": ["*"],
+    }
+    client = _CorsClient(rules=[foreign])
+    first = _storage(client)
+    second = _storage(client)
+    second._upload_cors_id = "assist-max-upload"
+    await first.ensure_upload_cors("https://tg.example/upload")
+    await second.ensure_upload_cors("https://max.example/upload")
+    by_id = {str(rule.get("ID") or ""): rule for rule in client._rules}
+    assert foreign in client._rules
+    assert by_id["assist-tg-upload"]["AllowedOrigins"] == ["https://tg.example"]
+    assert by_id["assist-max-upload"]["AllowedOrigins"] == ["https://max.example"]
+    client.put = None
+    first._upload_cors_origin = None
+    second._upload_cors_origin = None
+    await first.ensure_upload_cors("https://tg.example")
+    await second.ensure_upload_cors("https://max.example")
+    assert client.put is None
+    assert len(client._rules) == 3
