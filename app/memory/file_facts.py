@@ -231,6 +231,7 @@ async def _run(
     ops_returned = 0
     ops_returned_raw = 0
     ops_rejected_reason: str | None = None
+    ops_rejected_by_reason: dict[str, int] = {}
     ops_skipped_duplicate = 0
     capped = False
     try:
@@ -246,6 +247,7 @@ async def _run(
                 skipped_dup,
                 raw_count,
                 reason,
+                rejected_by_reason,
             ) = await _one_window(
                 facts=facts,
                 embedder=vectors,
@@ -261,6 +263,7 @@ async def _run(
             ops_returned_raw += raw_count
             if reason:
                 ops_rejected_reason = reason
+            _merge_reason_counts(ops_rejected_by_reason, rejected_by_reason)
             ops_skipped_duplicate += skipped_dup
             if hit:
                 capped = True
@@ -281,6 +284,7 @@ async def _run(
             ops_returned=ops_returned,
             ops_returned_raw=ops_returned_raw,
             ops_rejected_reason=ops_rejected_reason,
+            ops_rejected_by_reason=ops_rejected_by_reason,
             ops_skipped_duplicate=ops_skipped_duplicate,
             ops_written=written,
             known_facts_before=known_facts_before,
@@ -296,6 +300,7 @@ async def _run(
         ops_returned=ops_returned,
         ops_returned_raw=ops_returned_raw,
         ops_rejected_reason=ops_rejected_reason,
+        ops_rejected_by_reason=ops_rejected_by_reason,
         ops_skipped_duplicate=ops_skipped_duplicate,
         ops_written=written,
         known_facts_before=known_facts_before,
@@ -312,14 +317,14 @@ async def _one_window(
     file_id: str,
     window: str,
     room: int,
-) -> tuple[int, int, bool, int, int, int, str | None]:
+) -> tuple[int, int, bool, int, int, int, str | None, dict[str, int]]:
     """Новые add, все записи, обрезка лимитом, ops модели и дубликаты."""
     settings = get_settings()
     await _reserve_window(user_id, len(window))
     query = await embedder.embed([window], user_id=user_id)
     if len(query) != 1:
         note_memory_file_facts("invalid")
-        return 0, 0, False, 0, 0, 0, None
+        return 0, 0, False, 0, 0, 0, None, {}
     nearest = await facts.nearest(user_id, query[0], limit=10, min_cosine=0.0)
     active = [fact for fact, _score in nearest]
     raw = await complete(window, active)
@@ -327,7 +332,9 @@ async def _one_window(
         raw,
         active_ids={fact.id for fact in active},
         min_confidence=settings.memory_extract_confidence,
+        source_kind="file",
     )
+    rejected = dict(parsed.ops_rejected_by_reason)
     if parsed.invalid:
         note_memory_file_facts("invalid")
         return (
@@ -338,15 +345,25 @@ async def _one_window(
             0,
             parsed.ops_returned_raw,
             parsed.ops_rejected_reason,
+            rejected,
         )
     ops_returned = len(parsed.ops)
     if not parsed.ops:
         note_memory_file_facts("skipped")
-        return 0, 0, False, 0, 0, parsed.ops_returned_raw, None
+        return (
+            0,
+            0,
+            False,
+            0,
+            0,
+            parsed.ops_returned_raw,
+            parsed.ops_rejected_reason,
+            rejected,
+        )
     fact_vectors = await embedder.embed([op.fact for op in parsed.ops], user_id=user_id)
     if len(fact_vectors) != len(parsed.ops):
         note_memory_file_facts("invalid")
-        return 0, 0, False, ops_returned, 0, parsed.ops_returned_raw, None
+        return 0, 0, False, ops_returned, 0, parsed.ops_returned_raw, None, rejected
     adds = 0
     made = 0
     skipped_dup = 0
@@ -371,7 +388,21 @@ async def _one_window(
             made += 1
         elif outcome == "replaced":
             made += 1
-    return adds, made, capped, ops_returned, skipped_dup, parsed.ops_returned_raw, None
+    return (
+        adds,
+        made,
+        capped,
+        ops_returned,
+        skipped_dup,
+        parsed.ops_returned_raw,
+        parsed.ops_rejected_reason,
+        rejected,
+    )
+
+
+def _merge_reason_counts(target: dict[str, int], extra: dict[str, int]) -> None:
+    for reason, count in extra.items():
+        target[reason] = target.get(reason, 0) + count
 
 
 async def _reserve_window(user_id: int, chars: int) -> None:
