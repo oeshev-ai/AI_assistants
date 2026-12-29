@@ -356,16 +356,8 @@ async def _start_background(
         except Exception:
             logger.exception("transcript_lifecycle_failed")
         if settings.upload_public_base_url:
-            from urllib.parse import urlsplit
-
-            parts = urlsplit(settings.upload_public_base_url)
-            origin = (
-                f"{parts.scheme}://{parts.netloc}"
-                if parts.scheme and parts.netloc
-                else ""
-            )
             try:
-                await s3_storage.ensure_upload_cors(origin)
+                await s3_storage.ensure_upload_cors(settings.upload_public_base_url)
             except Exception:
                 logger.exception("upload_cors_failed")
     from app.bot.file_retry import bind_file_delivery, file_delivery_loop

@@ -131,6 +131,19 @@ def _rule_prefix(rule: dict[str, Any]) -> str:
     return prefix if isinstance(prefix, str) else ""
 
 
+def _cors_origin(public_base_url: str) -> str | None:
+    """Origin страницы загрузки. Путь и query в CORS не входят."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(public_base_url.strip())
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        return None
+    origin = f"{parts.scheme}://{parts.hostname}"
+    if parts.port:
+        origin += f":{parts.port}"
+    return origin
+
+
 def upload_cors_rule(origin: str) -> dict[str, Any]:
     """Браузерный PUT в бакет с страницы загрузки."""
     return {
@@ -315,9 +328,10 @@ class S3Storage:
             raise S3StorageError("Не удалось задать срок хранения расшифровок") from exc
         self._transcript_lifecycle_ready = True
 
-    async def ensure_upload_cors(self, origin: str) -> None:
+    async def ensure_upload_cors(self, public_base_url: str) -> None:
         """Разрешает браузеру PUT в бакет со страницы большой загрузки."""
-        if not origin or getattr(self, "_upload_cors_origin", "") == origin:
+        origin = _cors_origin(public_base_url)
+        if origin is None or getattr(self, "_upload_cors_origin", "") == origin:
             return
 
         def _apply() -> None:
@@ -519,6 +533,25 @@ class S3Storage:
                 "s3_download_failed", key=object_key, error=_error_code(exc)
             )
             raise S3StorageError("Не удалось скачать объект") from exc
+
+    async def copy_object(self, source_key: str, dest_key: str) -> None:
+        """Копия внутри бакета. Временный ключ загрузки памятью не хранится."""
+
+        def _copy() -> None:
+            self._client.copy_object(
+                Bucket=self.config.bucket,
+                Key=dest_key,
+                CopySource={"Bucket": self.config.bucket, "Key": source_key},
+            )
+
+        try:
+            await asyncio.to_thread(_copy)
+        except _storage_error_types() as exc:
+            logger.exception(
+                "s3_copy_failed",
+                error=_error_code(exc),
+            )
+            raise S3StorageError("Не удалось скопировать объект") from exc
 
     async def list_prefix(self, prefix: str) -> list[tuple[str, datetime]] | None:
         """Ключи и время изменения. ``None`` — листинг не удался, сироты не трогаем."""

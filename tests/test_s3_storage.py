@@ -16,6 +16,8 @@ from app.storage.s3_storage import (
     S3NotFoundError,
     S3Storage,
     S3StorageError,
+    _cors_origin,
+    upload_cors_rule,
 )
 
 
@@ -393,3 +395,109 @@ async def test_list_prefix_lets_programming_errors_through() -> None:
     storage = _storage(_ListClient(paginator))
     with pytest.raises(RuntimeError):
         await storage.list_prefix("memory/tg/")
+
+
+_ORIGIN_URLS = (
+    "https://bot.example",
+    "http://bot.example",
+    "https://bot.example:8443",
+    "http://bot.example:8080",
+    "https://bot.example/",
+    "http://bot.example/",
+    "https://bot.example/upload/x?t=1",
+    "http://bot.example/upload/",
+    "https://bot.example:8443/upload/path/",
+    "http://localhost",
+    "https://localhost",
+    "http://localhost:8080",
+    "https://localhost:8443/",
+    "http://localhost:8080/upload/x",
+    "http://127.0.0.1:8080/",
+)
+
+
+def _tg_origin_before(public_base_url: str) -> str:
+    """Вывод origin в ``main.py`` до выравнивания: ``scheme://netloc``."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(public_base_url)
+    if parts.scheme and parts.netloc:
+        return f"{parts.scheme}://{parts.netloc}"
+    return ""
+
+
+@pytest.mark.parametrize("public_base_url", _ORIGIN_URLS)
+def test_upload_cors_origin_matches_previous_tg_derivation(
+    public_base_url: str,
+) -> None:
+    before = _tg_origin_before(public_base_url)
+    after = _cors_origin(public_base_url)
+    assert after == before
+
+
+class _CopyClient:
+    def __init__(self, error: BaseException | None = None) -> None:
+        self.error = error
+        self.calls: list[dict[str, Any]] = []
+
+    def copy_object(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(kwargs)
+        if self.error is not None:
+            raise self.error
+        return {}
+
+
+@pytest.mark.asyncio
+async def test_copy_object_copies_inside_bucket() -> None:
+    client = _CopyClient()
+    storage = _storage(client)
+    await storage.copy_object("uploads/tmp", "memory/tg/1/a.md")
+    assert client.calls == [
+        {
+            "Bucket": "bucket",
+            "Key": "memory/tg/1/a.md",
+            "CopySource": {"Bucket": "bucket", "Key": "uploads/tmp"},
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_copy_object_wraps_s3_error() -> None:
+    storage = _storage(
+        _CopyClient(_client_error("NoSuchKey", status=404, operation="CopyObject"))
+    )
+    with pytest.raises(S3StorageError):
+        await storage.copy_object("uploads/missing", "memory/tg/1/a.md")
+
+    broken = _storage(_CopyClient(RuntimeError("bug")))
+    with pytest.raises(RuntimeError):
+        await broken.copy_object("uploads/tmp", "memory/tg/1/a.md")
+
+
+class _CorsClient:
+    def __init__(self) -> None:
+        self.put: dict[str, Any] | None = None
+
+    def get_bucket_cors(self, **_kwargs: Any) -> dict[str, Any]:
+        from botocore.exceptions import ClientError
+
+        raise ClientError(
+            {
+                "Error": {"Code": "NoSuchCORSConfiguration", "Message": "none"},
+                "ResponseMetadata": {"HTTPStatusCode": 404},
+            },
+            "GetBucketCors",
+        )
+
+    def put_bucket_cors(self, **kwargs: Any) -> None:
+        self.put = kwargs
+
+
+@pytest.mark.asyncio
+async def test_ensure_upload_cors_derives_origin_from_public_base_url() -> None:
+    client = _CorsClient()
+    storage = _storage(client)
+    await storage.ensure_upload_cors("https://bot.example/upload/x?t=1")
+    assert client.put is not None
+    rules = client.put["CORSConfiguration"]["CORSRules"]
+    assert rules == [upload_cors_rule("https://bot.example")]
