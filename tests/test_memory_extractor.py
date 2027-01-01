@@ -322,13 +322,9 @@ async def test_turn_user_fact_reaches_extractor_and_is_stored(
     monkeypatch.setenv("MEMORY_ENABLED", "1")
     monkeypatch.setenv("MEMORY_AUTO_EXTRACT", "1")
     monkeypatch.setenv("MEMORY_EMBEDDING_DIM", "3")
-    monkeypatch.setattr("app.memory.extractor.cost_tracker.check_budget", _budget)
+    monkeypatch.setattr("app.infra.cost_tracker.cost_tracker.check_budget", _budget)
     monkeypatch.setattr(
-        "app.memory.extractor.cost_tracker.release_reservation", _release
-    )
-    monkeypatch.setattr("app.memory.embeddings.cost_tracker.check_budget", _budget)
-    monkeypatch.setattr(
-        "app.memory.embeddings.cost_tracker.release_reservation", _release
+        "app.infra.cost_tracker.cost_tracker.release_reservation", _release
     )
     store = FakeMemoryStorage(dim=3)
     bind_fact_store(store)

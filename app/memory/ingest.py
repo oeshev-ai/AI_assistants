@@ -372,9 +372,9 @@ async def ingest_file_task(
     from app.memory.embeddings import MemoryEmbeddings
 
     set_billing_user(user_id)
-    from app.infra.demo_pass import is_demo_user
+    from app.memory.runtime_ports import SANDBOX
 
-    if is_demo_user():
+    if SANDBOX(user_id):
         logger.info("memory_ingest_skipped_demo", file_id=file_id)
         return {"status": "rejected", "error_code": "demo"}
     store = ctx.get("memory_files") or current_file_store()

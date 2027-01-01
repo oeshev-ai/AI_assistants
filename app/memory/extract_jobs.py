@@ -46,9 +46,9 @@ def schedule_turn_extract(
     store = _store
     if store is None or not settings.memory_enabled or not settings.memory_auto_extract:
         return
-    from app.infra.demo_pass import is_demo_user
+    from app.memory.runtime_ports import SANDBOX
 
-    if is_demo_user():
+    if SANDBOX(user_id):
         return
     dialogue = recent_dialogue(messages, answer)
     if not dialogue:
