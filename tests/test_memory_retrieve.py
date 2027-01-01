@@ -123,7 +123,7 @@ async def test_disabled_memory_does_not_embed(monkeypatch: pytest.MonkeyPatch) -
             called = True
             del assistant
 
-    monkeypatch.setattr("app.memory.retrieve.MemoryEmbeddings", _Boom)
+    monkeypatch.setattr("assistant_core.memory.retrieve.MemoryEmbeddings", _Boom)
     assert await load_memory_block(object(), "привет") == ""  # type: ignore[arg-type]
     assert called is False
 
@@ -139,7 +139,7 @@ async def test_prepare_injects_block_outside_saved_history(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("MEMORY_ENABLED", "1")
-    monkeypatch.setattr("app.memory.retrieve.MemoryEmbeddings", _Embed)
+    monkeypatch.setattr("assistant_core.memory.retrieve.MemoryEmbeddings", _Embed)
     moment = {"at": datetime(2026, 1, 1, tzinfo=UTC)}
     store = FakeMemoryStorage(dim=3, clock=lambda: moment["at"])
     await store.add(
