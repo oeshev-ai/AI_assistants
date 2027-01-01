@@ -77,9 +77,9 @@ async def load_memory_block(assistant: AssistAIClient, query: str) -> str:
     settings = get_settings()
     if not settings.memory_enabled:
         return ""
-    from app.infra.demo_pass import is_demo_user
+    from app.memory.runtime_ports import SANDBOX
 
-    if is_demo_user():
+    if SANDBOX(get_billing_user()):
         return ""
     store = current_fact_store()
     user_id = get_billing_user()
