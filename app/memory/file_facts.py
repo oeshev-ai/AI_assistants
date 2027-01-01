@@ -56,6 +56,7 @@ def select_even_chunks(chunks: Sequence[str], limit: int) -> list[str]:
     """Равномерный шаг по документу, с первым и последним фрагментом.
 
     Длинный файл не должен отдавать экстрактору только начало.
+    Один слот не удерживает оба края, поэтому берётся середина.
     """
     usable = [chunk.strip() for chunk in chunks if chunk.strip()]
     count = len(usable)
@@ -63,6 +64,8 @@ def select_even_chunks(chunks: Sequence[str], limit: int) -> list[str]:
         return []
     if count <= limit:
         return usable
+    if limit == 1:
+        return [usable[count // 2]]
     last = count - 1
     indexes: list[int] = []
     for slot in range(limit):

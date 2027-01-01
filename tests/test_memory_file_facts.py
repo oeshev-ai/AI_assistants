@@ -159,6 +159,39 @@ async def test_file_ops_are_injected_and_orders_are_not_stored(
 def test_even_chunks_cover_the_whole_document() -> None:
     chunks = [f"C{index:02d}" for index in range(9)]
     assert select_even_chunks(chunks, 3) == ["C00", "C04", "C08"]
+    assert select_even_chunks(chunks, 1) == ["C04"]
+    assert select_even_chunks(["a", "b"], 1) == ["b"]
+    assert select_even_chunks(["only"], 1) == ["only"]
+    assert select_even_chunks(chunks, 0) == []
+    assert select_even_chunks(chunks, -1) == []
+
+
+@pytest.mark.asyncio
+async def test_max_chunks_one_samples_the_middle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MEMORY_ENABLED", "1")
+    monkeypatch.setenv("MEMORY_EMBEDDING_DIM", "3")
+    monkeypatch.setenv("MEMORY_FILE_FACTS_MAX_CHUNKS", "1")
+    chunks = [f"C{index:02d}-" + ("а" * 20) for index in range(9)]
+    files = FakeFileStorage(dim=3)
+    facts = FakeMemoryStorage(dim=3)
+    file_id = await _ready_file(files, 1, chunks)
+    assert await files.claim_facts(1, file_id) is True
+    model = _Model([_ADD.format(fact="Пользователь помнит середину документа")])
+    result = await run_file_facts(
+        files=files,
+        facts=facts,
+        assistant=None,
+        file_id=file_id,
+        user_id=1,
+        embedder=_Embed(),
+        complete=model,
+    )
+    assert result["status"] == "done"
+    assert result["added"] == 1
+    assert len(model.windows) == 1
+    assert model.windows[0].startswith("C04")
 
 
 @pytest.mark.asyncio
