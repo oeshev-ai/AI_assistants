@@ -1,7 +1,7 @@
 # APP_IMAGE: тег GHCR, который публикует workflow Deploy (docker compose pull).
-# Локальный pin этого checkout: ai-assistans-tg:1b0cda6.
+# Локальный тег: ai-assistans-tg:${IMAGE_TAG}, IMAGE_TAG = CORE_PIN[:7] из .env.
 x-app: &app
-  image: ${APP_IMAGE:-ai-assistans-tg:1b0cda6}
+  image: ${APP_IMAGE:-ai-assistans-tg:${IMAGE_TAG:?}}
   build:
     context: .
     secrets:
