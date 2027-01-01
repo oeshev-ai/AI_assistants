@@ -223,8 +223,9 @@ async def test_saved_fact_is_injected_when_question_does_not_match() -> None:
         "Куда поужинать и что по погоде?",
     )
     assert "Казани" in block
-    assert "фрагмент" not in block
-    assert len(ids) == 1
+    assert "Известные факты из документов" in block
+    assert "фрагмент" in block
+    assert len(ids) == 2
 
 
 async def test_chat_remember_is_written_before_the_reply(

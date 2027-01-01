@@ -1818,6 +1818,8 @@ async def _save_chat_memory(
     from app.memory.extract_jobs import current_fact_store
     from app.memory.extractor import explicit_memory_text, remember_explicit
 
+    if not get_settings().memory_explicit_chat_parser:
+        return
     fact = explicit_memory_text(user_text)
     if fact is None or not get_settings().memory_enabled:
         return
@@ -2877,9 +2879,6 @@ async def _process_vision_message_locked(
                 len(answer),
                 len(images),
             )
-            from app.memory.extract_jobs import schedule_turn_extract
-
-            schedule_turn_extract(assistant, user_id, history_copy, answer)
             if (
                 answer
                 and M._should_send_voice_reply(profile, "text")
