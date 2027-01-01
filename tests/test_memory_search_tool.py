@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from app.infra.cost_tracker import set_billing_user
@@ -128,13 +130,19 @@ async def test_tool_returns_explicit_facts_when_files_are_empty(
         async def list_active(self, user_id: int) -> list[object]:
             del user_id
 
+            stamp = datetime(2026, 6, 1, tzinfo=UTC)
+
             class _Dialogue:
                 source_kind = "dialogue"
                 fact = "Пользователь вегетарианец и живёт в Казани"
+                created_at = stamp
+                last_used_at = stamp
 
             class _File:
                 source_kind = "file"
                 fact = "Длинный фрагмент сохранённого файла"
+                created_at = stamp
+                last_used_at = stamp
 
             return [_Dialogue(), _File()]
 
