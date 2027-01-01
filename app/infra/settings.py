@@ -18,6 +18,7 @@ from typing import Any
 import structlog
 from assistant_core.config.core_settings import (
     CoreSettings,
+    _bounded_float,
     _int_at_least,
     _int_between,
     _non_negative_int,
@@ -49,6 +50,34 @@ class Settings(CoreSettings):
         if snapshot is not None and name in snapshot:
             return snapshot[name]
         return object.__getattribute__(self, name)
+
+    @property
+    def memory_retrieve_pin_kinds(self) -> tuple[str, ...]:
+        """TG pins explicit and dialogue facts into every prompt."""
+        raw = _stripped("MEMORY_RETRIEVE_PIN_KINDS")
+        if raw:
+            return tuple(part.strip() for part in raw.split(",") if part.strip())
+        return ("explicit", "dialogue")
+
+    @property
+    def memory_retrieve_min_cosine(self) -> float:
+        """TG keeps the measured 0.35 nearest cutoff."""
+        return _bounded_float("MEMORY_RETRIEVE_MIN_COSINE", 0.35)
+
+    @property
+    def memory_explicit_chat_parser(self) -> bool:
+        """TG still parses «Запомни:» in chat."""
+        return _strict_flag("MEMORY_EXPLICIT_CHAT_PARSER", True)
+
+    @property
+    def memory_file_facts_inline(self) -> bool:
+        """TG runs file facts inline when the queue is absent."""
+        return _strict_flag("MEMORY_FILE_FACTS_INLINE", True)
+
+    @property
+    def memory_file_facts_reserve_window(self) -> bool:
+        """TG reserves window budget before embed."""
+        return _strict_flag("MEMORY_FILE_FACTS_RESERVE_WINDOW", True)
 
     @property
     def telegram_bot_token(self) -> str:
@@ -185,14 +214,29 @@ def bind_core() -> None:
     from assistant_core.config import bind
     from assistant_core.config.access import bind_access
     from assistant_core.config.sandbox import bind_sandbox, bind_sandbox_metrics
+    from assistant_core.memory.runtime import bind_memory_runtime
 
     from app.infra import access as access_mod
+    from app.infra.llm_port import as_llm_port
     from app.infra.metrics import DEMO_GLOBAL_BUDGET_REMAINING, note_demo_spend
-    from app.memory.runtime_ports import SANDBOX
+    from app.memory.notices import watch_file_facts
+    from app.memory.runtime_ports import (
+        EXTRACT_GUARD,
+        FILE_FACTS_ENQUEUE,
+        FILE_FACTS_GUARD,
+        SANDBOX,
+    )
 
     bind(_SETTINGS)
     bind_access(access_mod)
     bind_sandbox(SANDBOX)
+    bind_memory_runtime(
+        extract_guard=EXTRACT_GUARD,
+        file_facts_guard=FILE_FACTS_GUARD,
+        enqueue=FILE_FACTS_ENQUEUE,
+        watch_file_facts=watch_file_facts,
+        llm_adapter=as_llm_port,
+    )
     bind_sandbox_metrics(
         note_spend=note_demo_spend,
         set_remaining=DEMO_GLOBAL_BUDGET_REMAINING.set,

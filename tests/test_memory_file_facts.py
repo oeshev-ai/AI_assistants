@@ -600,7 +600,7 @@ async def test_task_payload_is_only_ids(
         seen.update(kwargs)
         return {"file_id": file_id, "status": "done", "added": 0}
 
-    monkeypatch.setattr("app.memory.file_facts.run_file_facts", _run)
+    monkeypatch.setattr("assistant_core.memory.file_facts.run_file_facts", _run)
     result = await extract_file_facts_task(
         {"memory_files": files, "memory_facts": facts, "assistant": assist_client},
         file_id,
