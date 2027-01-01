@@ -184,11 +184,19 @@ def bind_core() -> None:
     """Привязывает синглтон приложения к ядру. Второй инстанс ядро не создаёт."""
     from assistant_core.config import bind
     from assistant_core.config.access import bind_access
+    from assistant_core.config.sandbox import bind_sandbox, bind_sandbox_metrics
 
     from app.infra import access as access_mod
+    from app.infra.metrics import DEMO_GLOBAL_BUDGET_REMAINING, note_demo_spend
+    from app.memory.runtime_ports import SANDBOX
 
     bind(_SETTINGS)
     bind_access(access_mod)
+    bind_sandbox(SANDBOX)
+    bind_sandbox_metrics(
+        note_spend=note_demo_spend,
+        set_remaining=DEMO_GLOBAL_BUDGET_REMAINING.set,
+    )
 
 
 def _settings_properties() -> list[str]:
