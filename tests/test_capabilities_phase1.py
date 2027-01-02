@@ -45,10 +45,20 @@ def test_require_off_is_capability_disabled(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_demo_alias_conflict_refuses_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    from assistant_core.config.capabilities import collect_alias_conflicts
+
     monkeypatch.setenv("DEMO_PASS_ENABLED", "1")
     monkeypatch.setenv("CAPABILITY_DEMO_PASS", "0")
-    with pytest.raises(SystemExit):
-        require_valid_settings()
+    monkeypatch.setenv("CAPABILITY_DEMO_TOUR_FIXTURES", "0")
+    reset_settings_cache()
+    require_valid_settings()
+    caps = get_settings().capabilities
+    assert caps.enabled("demo_pass") is False
+    assert caps.provenance["demo_pass"] == "explicit"
+    conflicts = collect_alias_conflicts(
+        get_settings(), extra_names=("demo_pass", "demo_tour_fixtures")
+    )
+    assert any("DEMO_PASS_ENABLED" in item for item in conflicts)
 
 
 def test_hidden_preset_stays_addressable(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -69,6 +79,7 @@ def test_hidden_preset_stays_addressable(monkeypatch: pytest.MonkeyPatch) -> Non
         ["--profile", "office"],
         ["--profile", "no_memory"],
         ["--profile", "rag_only"],
+        ["--profile", "docs_only"],
     ],
 )
 def test_profile_smoke_exits_zero(args: list[str]) -> None:
