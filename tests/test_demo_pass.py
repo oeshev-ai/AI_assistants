@@ -290,8 +290,10 @@ async def test_demo_tools_hide_media_and_memory(
             exchangerate_api_key="fx-test",
         )
     )
+    from app.llm.capability_registry import register_capability_tools
     from app.memory.search_tool import SearchMemoryTool
 
+    register_capability_tools(client)
     client.register_tool(SearchMemoryTool(client))
     try:
         token = set_demo_mode(True)
@@ -421,6 +423,9 @@ async def test_allowlist_user_not_marked_demo(
     assert captured.get("is_demo") is False
 
     client = AssistAIClient(AssistAIConfig(proxyapi_key="proxy-test"))
+    from app.llm.capability_registry import register_capability_tools
+
+    register_capability_tools(client)
     try:
         names = {item["function"]["name"] for item in client.get_tools_schema()}
         assert "generate_image" in names

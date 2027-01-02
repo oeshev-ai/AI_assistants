@@ -13,7 +13,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from assistant_core.config.capabilities import Capabilities
 
 import structlog
 from assistant_core.config.core_settings import (
@@ -107,7 +110,7 @@ class Settings(CoreSettings):
         return _strict_flag("DEMO_TOUR_FIXTURES", True)
 
     @property
-    def capabilities(self) -> object:
+    def capabilities(self) -> Capabilities:
         from assistant_core.config.capabilities import (
             TG_CAPABILITY_NAMES,
             load_capabilities,
@@ -198,8 +201,10 @@ def bind_core() -> None:
     """Привязывает синглтон приложения к ядру. Второй инстанс ядро не создаёт."""
     from assistant_core.config import bind
     from assistant_core.config.access import bind_access
+    from assistant_core.config.capabilities import bind_capability_profiles
     from assistant_core.config.sandbox import bind_sandbox, bind_sandbox_metrics
     from assistant_core.memory.runtime import bind_memory_runtime
+    from assistant_core.prompts import bind_prompts
 
     from app.infra import access as access_mod
     from app.infra.llm_port import as_llm_port
@@ -211,8 +216,12 @@ def bind_core() -> None:
         FILE_FACTS_GUARD,
         SANDBOX,
     )
+    from app.prompts import PROMPT_ROOT, overlay_dir
 
     bind(_SETTINGS)
+    bind_prompts(PROMPT_ROOT, overlay_dir())
+    overlay = _PROJECT_ROOT / "capability_profiles.json"
+    bind_capability_profiles(overlay if overlay.is_file() else None)
     bind_access(access_mod)
     bind_sandbox(SANDBOX)
     bind_memory_runtime(
