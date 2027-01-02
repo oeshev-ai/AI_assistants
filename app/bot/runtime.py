@@ -220,6 +220,14 @@ async def _menu_for(
     return M._reply_menu(assistant_name, topic_name)
 
 
+def _registered_tool_names() -> list[str]:
+    from app.infra.settings import get_settings
+    from app.llm.capability_registry import expected_tool_names
+
+    store = object() if get_settings().capabilities.enabled("memory_rag") else None
+    return expected_tool_names(memory_store=store)
+
+
 async def _prepare_messages(
     chat_id: int,
     assistant_id: str,
@@ -250,7 +258,9 @@ async def _prepare_messages(
             [
                 {
                     "role": "system",
-                    "content": compose_system_prompt(profile.system_prompt),
+                    "content": compose_system_prompt(
+                        profile.system_prompt, tool_names=_registered_tool_names()
+                    ),
                 },
                 *dialog,
             ],
@@ -280,7 +290,9 @@ async def _prepare_messages(
         [
             {
                 "role": "system",
-                "content": compose_system_prompt(profile.system_prompt),
+                "content": compose_system_prompt(
+                    profile.system_prompt, tool_names=_registered_tool_names()
+                ),
             },
             *dialog,
         ],
@@ -322,7 +334,9 @@ async def _prepare_messages_with_image(
         [
             {
                 "role": "system",
-                "content": compose_system_prompt(profile.system_prompt),
+                "content": compose_system_prompt(
+                    profile.system_prompt, tool_names=_registered_tool_names()
+                ),
             },
             *prior,
             {"role": "user", "content": multimodal_content},
