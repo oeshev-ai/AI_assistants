@@ -15,8 +15,6 @@ from app.bot.constants import (
     Message,
     TelegramObject,
     TopicHistoryStorage,
-    help_text,
-    welcome_text,
 )
 from app.bot.handlers.memory import open_memory
 from app.bot.handlers.memory_files import open_files
@@ -28,7 +26,6 @@ from app.bot.states import (
     RememberSG,
     RenameTopicSG,
 )
-from app.infra.settings import get_settings
 from app.storage.pending_media import PendingMediaStorage
 
 
@@ -51,7 +48,9 @@ async def cmd_start(
         topic_storage,
         ensure_topic=True,
     )
-    text = welcome_text(search_enabled=bool(get_settings().tavily_api_key))
+    from app.bot.capability_gate import welcome_for_capabilities
+
+    text = welcome_for_capabilities()
     from app.infra.demo_pass import is_demo_user
 
     if is_demo_user():
@@ -70,12 +69,9 @@ async def cmd_help(
 ) -> None:
     """Справка. Мастер сбрасывает middleware, тему справка не создаёт."""
     menu = await R._menu_for(message.chat.id, assistant_storage, topic_storage)
-    settings = get_settings()
-    text = help_text(
-        memory_enabled=settings.memory_enabled,
-        search_enabled=bool(settings.tavily_api_key),
-        file_facts_enabled=settings.memory_file_facts_enabled,
-    )
+    from app.bot.capability_gate import help_for_capabilities
+
+    text = help_for_capabilities()
     from app.infra.demo_pass import is_demo_user
 
     if is_demo_user():

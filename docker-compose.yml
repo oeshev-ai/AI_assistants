@@ -113,6 +113,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       MEMORY_ENABLED: ${MEMORY_ENABLED:-0}
       ENVIRONMENT: production
+      CAPABILITY_PROFILE: ${CAPABILITY_PROFILE:-all_on}
       # Держать в соответствии с .env: одного профиля worker недостаточно.
       ARQ_ENABLED: ${ARQ_ENABLED:-0}
       METRICS_PORT: ${METRICS_PORT:-8083}
@@ -162,7 +163,8 @@ services:
       POSTGRES_HOST: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       MEMORY_ENABLED: ${MEMORY_ENABLED:-0}
-      ARQ_ENABLED: ${ARQ_ENABLED:-1}
+      CAPABILITY_PROFILE: ${CAPABILITY_PROFILE:-all_on}
+      ARQ_ENABLED: ${ARQ_ENABLED:-0}
       ENVIRONMENT: production
     # Тот же образ: картинки и STT тоже держат байты файла в памяти.
     mem_limit: 1024m
