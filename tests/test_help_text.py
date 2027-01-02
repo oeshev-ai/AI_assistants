@@ -125,12 +125,9 @@ async def test_cmd_help_answers_help_without_new_topic(
         assistant_storage=None,  # type: ignore[arg-type]
         topic_storage=None,  # type: ignore[arg-type]
     )
-    settings = get_settings()
-    assert sent["text"] == help_text(
-        memory_enabled=settings.memory_enabled,
-        search_enabled=bool(settings.tavily_api_key),
-        file_facts_enabled=settings.memory_file_facts_enabled,
-    )
+    from app.bot.capability_gate import help_for_capabilities
+
+    assert sent["text"] == help_for_capabilities()
     assert sent["markup"] is None
     assert sent["applied"] == "menu"
     assert sent["ensure_topic"] is False
@@ -167,7 +164,9 @@ async def test_cmd_start_answers_welcome(monkeypatch: pytest.MonkeyPatch) -> Non
         assistant_storage=None,  # type: ignore[arg-type]
         topic_storage=None,  # type: ignore[arg-type]
     )
-    assert sent["text"] == welcome_text(bool(get_settings().tavily_api_key))
+    from app.bot.capability_gate import welcome_for_capabilities
+
+    assert sent["text"] == welcome_for_capabilities()
     assert sent["markup"] is None
     assert sent["applied"] == "menu"
     assert sent["text"] != help_text(True, True, True)

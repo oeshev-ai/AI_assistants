@@ -277,10 +277,13 @@ async def handle_photo(
         state=state,
         pending=pending_media,
     )
+    from app.bot.capability_gate import capability_on
+
+    group_id = message.media_group_id if capability_on("albums") else None
     await get_album_hub().add(
         message.chat.id,
         user_id,
-        message.media_group_id,
+        group_id,
         photo,
         turn,
         deliver_album,

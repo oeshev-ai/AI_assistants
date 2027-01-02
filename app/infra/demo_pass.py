@@ -120,7 +120,13 @@ def is_demo_user() -> bool:
 
 
 def demo_pass_enabled() -> bool:
-    return get_settings().demo_pass_enabled
+    settings = get_settings()
+    if not settings.demo_pass_enabled:
+        return False
+    try:
+        return bool(settings.capabilities.enabled("demo_pass"))
+    except Exception:
+        return False
 
 
 def tool_allowed_for_turn(name: str) -> bool:
@@ -135,6 +141,13 @@ def require_demo_pass_configured() -> None:
     settings = get_settings()
     if not settings.demo_pass_enabled:
         return
+    if not settings.capabilities.enabled("demo_pass"):
+        logger.error(
+            "demo_pass_profile_conflict",
+            profile=settings.capabilities.profile,
+            hint="DEMO_PASS_ENABLED=1 conflicts with a profile that turns demo_pass off",
+        )
+        raise SystemExit(1)
     if settings.demo_user_daily_budget_usd <= 0:
         logger.error(
             "demo_budget_required",
@@ -155,10 +168,20 @@ def require_demo_pass_configured() -> None:
         raise SystemExit(1)
     from app.storage.assistant_presets import get_preset
 
-    if get_preset(settings.demo_persona_id) is None:
+    preset = get_preset(settings.demo_persona_id)
+    if preset is None:
         logger.error(
             "demo_persona_unknown",
             persona_id=settings.demo_persona_id,
+        )
+        raise SystemExit(1)
+    caps = settings.capabilities
+    missing = [name for name in preset.requires if not caps.enabled(name)]
+    if missing:
+        logger.error(
+            "demo_persona_unavailable",
+            persona_id=settings.demo_persona_id,
+            missing=" ".join(missing),
         )
         raise SystemExit(1)
 

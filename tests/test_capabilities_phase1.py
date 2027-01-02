@@ -51,7 +51,8 @@ def test_demo_alias_conflict_refuses_start(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("CAPABILITY_DEMO_PASS", "0")
     monkeypatch.setenv("CAPABILITY_DEMO_TOUR_FIXTURES", "0")
     reset_settings_cache()
-    require_valid_settings()
+    with pytest.raises(SystemExit, match="DEMO_PASS_ENABLED"):
+        require_valid_settings()
     caps = get_settings().capabilities
     assert caps.enabled("demo_pass") is False
     assert caps.provenance["demo_pass"] == "explicit"

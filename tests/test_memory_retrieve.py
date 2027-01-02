@@ -29,6 +29,12 @@ from app.storage.topic_history import InMemoryTopicStorage
 from tests.test_input_limits import _profile
 
 
+@pytest.fixture(autouse=True)
+def _memory_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MEMORY_ENABLED", "1")
+    monkeypatch.setenv("MEMORY_S3_PREFIX", "memory/tg/")
+
+
 def _fact(text: str, *, used: datetime, cosine_unused: float = 0.0) -> StoredFact:
     del cosine_unused
     return StoredFact(
