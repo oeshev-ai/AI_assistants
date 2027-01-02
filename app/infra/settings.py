@@ -107,6 +107,15 @@ class Settings(CoreSettings):
         return _strict_flag("DEMO_TOUR_FIXTURES", True)
 
     @property
+    def capabilities(self) -> object:
+        from assistant_core.config.capabilities import (
+            TG_CAPABILITY_NAMES,
+            load_capabilities,
+        )
+
+        return load_capabilities(self, extra_names=TG_CAPABILITY_NAMES)
+
+    @property
     def demo_llm_messages(self) -> int:
         """Квота LLM-ходов на pass. Навигация и fixture её не списывают."""
         return self.demo_tour_llm_messages
@@ -253,7 +262,17 @@ def require_valid_settings() -> None:
         for item in problems:
             logger.error("invalid_setting", error=item)
         raise SystemExit(1)
+    from assistant_core.config.capabilities import validate_capabilities
+
+    try:
+        validate_capabilities(loaded["capabilities"], settings)
+    except SystemExit:
+        _snapshot = previous
+        raise
     _snapshot = loaded
     from assistant_core.memory.effective import memory_effective_payload
 
     logger.info("memory_effective", **memory_effective_payload(settings))
+    from app.infra.capability_log import log_startup_capabilities
+
+    log_startup_capabilities(settings)
