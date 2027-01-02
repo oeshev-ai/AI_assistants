@@ -120,7 +120,13 @@ def is_demo_user() -> bool:
 
 
 def demo_pass_enabled() -> bool:
-    return get_settings().demo_pass_enabled
+    settings = get_settings()
+    if not settings.demo_pass_enabled:
+        return False
+    try:
+        return bool(settings.capabilities.enabled("demo_pass"))
+    except Exception:
+        return False
 
 
 def tool_allowed_for_turn(name: str) -> bool:

@@ -49,7 +49,7 @@ def schedule_turn_extract(
 ) -> None:
     settings = get_settings()
     store = _store
-    if store is None or not settings.memory_enabled or not settings.memory_auto_extract:
+    if store is None or not settings.capabilities.enabled("memory_auto_extract"):
         return
     from app.memory.runtime_ports import SANDBOX
 

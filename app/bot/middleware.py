@@ -251,7 +251,9 @@ class DemoLimitMiddleware(BaseMiddleware):
         event: TelegramObject,
         data: dict[str, Any],
     ) -> Any:
-        if not data.get("is_demo"):
+        from app.infra.demo_pass import demo_pass_enabled
+
+        if not demo_pass_enabled() or not data.get("is_demo"):
             return await handler(event, data)
         if isinstance(event, Message):
             if _message_is_media(event):

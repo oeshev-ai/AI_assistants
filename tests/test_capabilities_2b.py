@@ -246,6 +246,8 @@ def test_demo_on_allowed_profiles(
 ) -> None:
     _demo_budgets(monkeypatch)
     monkeypatch.setenv("CAPABILITY_PROFILE", profile)
+    if profile == "no_memory":
+        monkeypatch.setenv("MEMORY_ENABLED", "0")
     reset_settings_cache()
     require_valid_settings()
     require_demo_pass_configured()
