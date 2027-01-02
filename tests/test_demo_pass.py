@@ -281,6 +281,8 @@ async def test_demo_tools_hide_media_and_memory(
     demo_env: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+    monkeypatch.setenv("OPENWEATHER_API_KEY", "owm-test")
+    monkeypatch.setenv("EXCHANGERATE_API_KEY", "fx-test")
     reset_settings_cache()
     client = AssistAIClient(
         AssistAIConfig(
