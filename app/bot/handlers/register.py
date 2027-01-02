@@ -380,9 +380,6 @@ def _register_handlers(dispatcher: Dispatcher) -> None:
         dispatcher.callback_query.register(
             on_set_image_file, F.data.startswith("set_file:")
         )
-        dispatcher.callback_query.register(
-            on_set_image_model, F.data.startswith("set_image:")
-        )
     if capability_on("tts"):
         dispatcher.callback_query.register(
             on_voice_mode, F.data.startswith("voice_mode:")
@@ -393,12 +390,17 @@ def _register_handlers(dispatcher: Dispatcher) -> None:
         dispatcher.callback_query.register(
             on_voice_role, F.data.startswith("voice_role:")
         )
-        dispatcher.callback_query.register(
-            on_set_tts_model, F.data.startswith("set_tts:")
-        )
     dispatcher.callback_query.register(
         on_set_text_model, F.data.startswith("set_text:")
     )
+    if capability_on("image_gen") or capability_on("image_edit"):
+        dispatcher.callback_query.register(
+            on_set_image_model, F.data.startswith("set_image:")
+        )
+    if capability_on("tts"):
+        dispatcher.callback_query.register(
+            on_set_tts_model, F.data.startswith("set_tts:")
+        )
     if capability_on("stt"):
         dispatcher.message.register(handle_voice, F.voice)
         dispatcher.message.register(handle_audio, F.audio)
